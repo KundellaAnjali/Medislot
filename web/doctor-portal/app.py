@@ -488,9 +488,23 @@ def with_api_errors(handler):
 
             flash(str(error), "error")
 
+            view_by_endpoint = {
+                "update_profile": "profile-view-tab",
+                "create_consultation_type": "consulting-view",
+                "update_consultation_type": "consulting-view",
+                "delete_consultation_type": "consulting-view",
+                "save_availability": "availability-view",
+                "add_blackout": "blackout-view",
+                "delete_blackout": "blackout-view",
+            }
             return redirect(
                 request.referrer
-                or url_for("doctor_dashboard")
+                or url_for(
+                    "doctor_dashboard",
+                    view=view_by_endpoint.get(
+                        request.endpoint, "dashboard-view"
+                    ),
+                )
             )
 
     return wrapped
@@ -795,7 +809,7 @@ def get_patient_waitlist_data():
     return waitlist_result["waitlists"], offer_result["offers"], None
 
 
-def patient_api_error(error):
+def patient_api_error(error, view="patient-dashboard-view"):
     if error.status_code == 401:
         session.clear()
         flash("Invalid credentials or your session has expired. Please sign in again.", "error")
@@ -814,7 +828,26 @@ def patient_api_error(error):
         ), 403
     else:
         flash(str(error), "error")
-    return redirect(url_for("patient_dashboard"))
+    return redirect(url_for("patient_dashboard", view=view))
+
+
+def redirect_to_patient_availability(
+    doctor_id, start_date="", end_date="", page=1, consultation_type=""
+):
+    return redirect(
+        url_for(
+            "patient_doctor_availability",
+            doctor_id=doctor_id,
+            **({"start_date": start_date} if start_date else {}),
+            **({"end_date": end_date} if end_date else {}),
+            **({"page": page} if page and page > 1 else {}),
+            **(
+                {"consultation_type": consultation_type}
+                if consultation_type
+                else {}
+            ),
+        )
+    )
 
 
 @app.get("/patient/doctors")
@@ -1030,7 +1063,9 @@ def book_appointment():
     idempotency_key = request.form.get("idempotency_key", "").strip()
     if not doctor_id or doctor_id <= 0 or not slot_start_time:
         flash("Choose a valid appointment slot before booking.", "error")
-        return redirect(url_for("patient_dashboard"))
+        return redirect(
+            url_for("patient_dashboard", view="doctor-search-view")
+        )
     try:
         if parse_slot_start_time(slot_start_time) <= datetime.now(INDIA_TIMEZONE):
             flash(
@@ -1053,7 +1088,13 @@ def book_appointment():
             )
     except ValueError:
         flash("Choose a valid appointment slot.", "error")
-        return redirect(url_for("patient_dashboard"))
+        return redirect_to_patient_availability(
+            doctor_id,
+            start_date,
+            end_date,
+            availability_page,
+            consultation_type,
+        )
     if not idempotency_key:
         flash("Booking request is missing its idempotency key. Please retry.", "error")
         return redirect(
@@ -1085,7 +1126,7 @@ def book_appointment():
         )
     except ApiError as error:
         if error.status_code in {401, 403}:
-            return patient_api_error(error)
+            return patient_api_error(error, view="doctor-search-view")
         if error.status_code == 402:
             session_keys = session.get("appointment_idempotency_keys", {})
             session_keys.pop(f"{doctor_id}:{slot_start_time}", None)
@@ -1096,6 +1137,13 @@ def book_appointment():
             )
         else:
             flash(str(error), "error")
+            return redirect_to_patient_availability(
+                doctor_id,
+                start_date,
+                end_date,
+                availability_page,
+                consultation_type,
+            )
     else:
         if not isinstance(result, dict) or not result.get("appointment_id"):
             app.logger.error("Appointment booking API returned an invalid response.")
@@ -1104,19 +1152,12 @@ def book_appointment():
                 "Please check availability again.",
                 "error",
             )
-            return redirect(
-                url_for(
-                    "patient_doctor_availability",
-                    doctor_id=doctor_id,
-                    **({"start_date": start_date} if start_date else {}),
-                    **({"end_date": end_date} if end_date else {}),
-                    **({"page": availability_page} if availability_page > 1 else {}),
-                    **(
-                        {"consultation_type": consultation_type}
-                        if consultation_type
-                        else {}
-                    ),
-                )
+            return redirect_to_patient_availability(
+                doctor_id,
+                start_date,
+                end_date,
+                availability_page,
+                consultation_type,
             )
         appointment_id = result["appointment_id"]
         session_keys = session.get("appointment_idempotency_keys", {})
@@ -1153,10 +1194,16 @@ def book_appointment():
 @patient_required
 def reschedule_patient_appointment(appointment_id):
     slot_start_time = request.form.get("slot_start_time", "").strip()
-    doctor_id = request.args.get("doctor_id", type=int)
+    doctor_id = request.form.get("doctor_id", type=int)
+    start_date = request.form.get("start_date", "")
+    end_date = request.form.get("end_date", "")
+    page = max(request.form.get("page", 1, type=int) or 1, 1)
+    consultation_type = request.form.get("consultation_type", "")
     if not slot_start_time:
         flash("Choose a valid target appointment slot.", "error")
-        return redirect(url_for("patient_dashboard", view="patient-appointments-view"))
+        return redirect_to_patient_availability(
+            doctor_id, start_date, end_date, page, consultation_type
+        )
     try:
         target_time = parse_slot_start_time(slot_start_time)
         if target_time <= datetime.now(INDIA_TIMEZONE):
@@ -1167,21 +1214,25 @@ def reschedule_patient_appointment(appointment_id):
             json_body={"slot_start_time": target_time.isoformat()},
         )
     except ApiError as error:
-        return patient_api_error(error)
+        if error.status_code in {401, 403}:
+            return patient_api_error(error, view="patient-appointments-view")
+        flash(str(error), "error")
+        return redirect_to_patient_availability(
+            doctor_id, start_date, end_date, page, consultation_type
+        )
     except ValueError:
         flash("Blackout times must be valid India local date and time values.", "error")
-        return redirect(url_for("patient_dashboard", view="patient-appointments-view"))
+        return redirect_to_patient_availability(
+            doctor_id, start_date, end_date, page, consultation_type
+        )
     if not isinstance(result, dict) or result.get("status") != "PROCESSING":
         raise ApiError("Reschedule API returned an invalid response.")
     flash(
         "Your reschedule request is processing. Refresh your appointments in a moment.",
         "success",
     )
-    return redirect(
-        url_for(
-            "patient_doctor_availability",
-            doctor_id=doctor_id or request.form.get("doctor_id", type=int),
-        )
+    return redirect_to_patient_availability(
+        doctor_id, start_date, end_date, page, consultation_type
     )
 
 
@@ -1201,19 +1252,38 @@ def join_patient_waitlist():
             raise ValueError
     except (TypeError, ValueError):
         flash("Choose a valid appointment slot for the waitlist.", "error")
-        return redirect(url_for("patient_dashboard"))
+        doctor_id = request.form.get("doctor_id", type=int)
+        if doctor_id:
+            return redirect_to_patient_availability(
+                doctor_id,
+                request.form.get("start_date", ""),
+                request.form.get("end_date", ""),
+                max(request.form.get("page", 1, type=int) or 1, 1),
+                request.form.get("consultation_type", ""),
+            )
+        return redirect(url_for("patient_dashboard", view="doctor-search-view"))
     try:
         result = api_request("POST", "/waitlists", json_body=request_payload)
     except ApiError as error:
-        return patient_api_error(error)
+        if error.status_code in {401, 403}:
+            return patient_api_error(error, view="doctor-search-view")
+        flash(str(error), "error")
+        return redirect_to_patient_availability(
+            request_payload["doctor_id"],
+            request.form.get("start_date", ""),
+            request.form.get("end_date", ""),
+            max(request.form.get("page", 1, type=int) or 1, 1),
+            request.form.get("consultation_type", ""),
+        )
     if not isinstance(result, dict) or not result.get("waitlist_id"):
         raise ApiError("Waitlist API returned an invalid response.")
     flash("You have joined the waitlist for this appointment slot.", "success")
-    return redirect(
-        url_for(
-            "patient_doctor_availability",
-            doctor_id=request_payload["doctor_id"],
-        )
+    return redirect_to_patient_availability(
+        request_payload["doctor_id"],
+        request.form.get("start_date", ""),
+        request.form.get("end_date", ""),
+        max(request.form.get("page", 1, type=int) or 1, 1),
+        request.form.get("consultation_type", ""),
     )
 
 
@@ -1223,7 +1293,7 @@ def leave_patient_waitlist(waitlist_id):
     try:
         api_request("DELETE", f"/waitlists/{waitlist_id}")
     except ApiError as error:
-        return patient_api_error(error)
+        return patient_api_error(error, view="patient-waitlists-view")
     flash("You have left the waitlist.", "success")
     return redirect(url_for("patient_dashboard", view="patient-waitlists-view"))
 
@@ -1238,14 +1308,14 @@ def accept_patient_waitlist_offer(offer_id):
             json_body={},
         )
     except ApiError as error:
-        return patient_api_error(error)
+        return patient_api_error(error, view="patient-waitlists-view")
     if not isinstance(result, dict) or result.get("status") != "ACCEPTED":
         raise ApiError("Waitlist offer API returned an invalid response.")
     flash(
         f"Waitlist offer accepted. Appointment reference: {result['appointment_id']}.",
         "success",
     )
-    return redirect(url_for("patient_dashboard", view="patient-appointments-view"))
+    return redirect(url_for("patient_dashboard", view="patient-waitlists-view"))
 
 
 @app.post("/patient/appointments/<int:appointment_id>/cancel")
@@ -1254,7 +1324,7 @@ def cancel_patient_appointment(appointment_id):
     try:
         api_request("POST", f"/appointments/{appointment_id}/cancel")
     except ApiError as error:
-        return patient_api_error(error)
+        return patient_api_error(error, view="patient-appointments-view")
     flash(f"Appointment {appointment_id} cancelled.", "success")
     return redirect(
         url_for("patient_dashboard", view="patient-appointments-view")
@@ -1518,9 +1588,9 @@ def update_patient_profile():
             json_body=patient_profile_payload(),
         )
     except ApiError as error:
-        return patient_api_error(error)
+        return patient_api_error(error, view="patient-profile-view")
     flash("Patient profile saved.", "success")
-    return redirect(url_for("patient_dashboard"))
+    return redirect(url_for("patient_dashboard", view="patient-profile-view"))
 
 
 @app.post("/patient/profile/delete")
@@ -1529,9 +1599,9 @@ def delete_patient_profile():
     try:
         api_request("DELETE", "/patients/me")
     except ApiError as error:
-        return patient_api_error(error)
+        return patient_api_error(error, view="patient-profile-view")
     flash("Patient profile cleared.", "success")
-    return redirect(url_for("patient_dashboard"))
+    return redirect(url_for("patient_dashboard", view="patient-profile-view"))
 
 
 @app.post("/doctor/profile")
@@ -1558,7 +1628,7 @@ def update_profile():
     payload = {key: value for key, value in payload.items() if value != ""}
     api_request("PUT", "/doctors/me", json_body=payload)
     flash("Profile saved.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="profile-view-tab"))
 
 
 @app.post("/doctor/consultation-types")
@@ -1576,7 +1646,7 @@ def create_consultation_type():
         },
     )
     flash("Consultation type added.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="consulting-view"))
 
 
 @app.post("/doctor/consultation-types/<int:consultation_id>")
@@ -1594,7 +1664,7 @@ def update_consultation_type(consultation_id):
         },
     )
     flash("Consultation type updated.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="consulting-view"))
 
 
 @app.post("/doctor/consultation-types/<int:consultation_id>/delete")
@@ -1603,7 +1673,7 @@ def update_consultation_type(consultation_id):
 def delete_consultation_type(consultation_id):
     api_request("DELETE", f"/doctors/me/consultation-types/{consultation_id}")
     flash("Consultation type deleted.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="consulting-view"))
 
 
 @app.post("/doctor/availability")
@@ -1660,7 +1730,7 @@ def add_blackout():
         },
     )
     flash("Blackout day added.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="blackout-view"))
 
 
 @app.post("/doctor/blackouts/<int:blackout_id>/delete")
@@ -1669,7 +1739,7 @@ def add_blackout():
 def delete_blackout(blackout_id):
     api_request("DELETE", f"/doctors/me/blackouts/{blackout_id}")
     flash("Blackout day removed.", "success")
-    return redirect(url_for("doctor_dashboard"))
+    return redirect(url_for("doctor_dashboard", view="blackout-view"))
 
 
 @app.post("/doctor/photo-url")

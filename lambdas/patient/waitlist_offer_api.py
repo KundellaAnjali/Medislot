@@ -261,7 +261,6 @@ def commit_offer(offer, appointment_id, transaction_id):
                     "ConditionExpression": "booked_count >= :one",
                     "ExpressionAttributeValues": {
                         ":one": {"N": "1"},
-                        ":offer_id": {"N": str(offer_id)},
                     },
                 }
             },

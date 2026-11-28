@@ -102,6 +102,8 @@ class WaitlistOfferAcceptanceTests(unittest.TestCase):
             lock_delete["Key"]["idempotency_key"]["S"],
             active_offer_lock_key(11, "2026-12-01T10:00:00+05:30"),
         )
+        slot_update_values = transaction[0]["Update"]["ExpressionAttributeValues"]
+        self.assertEqual(set(slot_update_values), {":one"})
 
 
 if __name__ == "__main__":

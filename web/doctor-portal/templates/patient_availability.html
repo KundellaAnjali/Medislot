@@ -108,6 +108,10 @@
                           <input type="hidden" name="slot_id" value="{{ slot.slot_id }}">
                           <input type="hidden" name="slot_start_time" value="{{ slot.start_time }}">
                           <input type="hidden" name="consultation_type_id" value="{{ slot.consultation_type_id }}">
+                          <input type="hidden" name="start_date" value="{{ start_date }}">
+                          <input type="hidden" name="end_date" value="{{ end_date }}">
+                          <input type="hidden" name="page" value="{{ availability_page }}">
+                          <input type="hidden" name="consultation_type" value="{{ selected_consultation_type }}">
                           <button class="button secondary" type="submit">Join waitlist</button>
                         </form>
                       {% endif %}
