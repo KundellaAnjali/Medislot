@@ -11,6 +11,10 @@ Parameters:
     Default: MediSlot-Github-Connection
     Description: Existing GitHub Actions role used to deploy MediSlot stacks
 
+  NotificationSenderEmail:
+    Type: String
+    Description: Verified Amazon SES email identity used for appointment messages
+
 Resources:
 
   AppointmentNotificationQueueDeploymentPolicy:
@@ -460,6 +464,39 @@ Resources:
                   - !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${EnvironmentName}-reschedule-publish-events"
                   - !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${EnvironmentName}-reschedule-compensate"
 
+  AppointmentNotificationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-appointment-notification-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SendAppointmentEmail
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                Resource:
+                  - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/${NotificationSenderEmail}"
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Ref NotificationSenderEmail
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-notifications"
+
   DoctorPortalInstanceRole:
     Type: AWS::IAM::Role
     Properties:
@@ -558,6 +595,11 @@ Outputs:
     Value: !GetAtt RescheduleStateMachineRole.Arn
     Export:
       Name: !Sub "${EnvironmentName}-RescheduleStateMachineRoleArn"
+
+  AppointmentNotificationRoleArn:
+    Value: !GetAtt AppointmentNotificationRole.Arn
+    Export:
+      Name: !Sub "${EnvironmentName}-AppointmentNotificationRoleArn"
 
   DoctorPortalInstanceProfileName:
     Value: !Ref DoctorPortalInstanceProfile

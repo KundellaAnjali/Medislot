@@ -2,13 +2,14 @@ import argparse
 import copy
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import boto3
 from boto3.dynamodb.types import TypeSerializer
 
 
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 ACTIVE_OFFER_LOCK_PATTERN = re.compile(r"(waitlist-active-offer:\d+:)(.+)")
 SERIALIZER = TypeSerializer()
 KEY_FIELDS = {
@@ -198,7 +199,7 @@ def main():
             "Run a dry run first. Stop appointment booking, slot materialization, "
             "rescheduling, and waitlist writers before applying. The backup file "
             "contains original DynamoDB records and must be protected. MySQL "
-            "DATETIME appointment and blackout values are intentionally unchanged."
+            "appointment values and blackout DATE ranges are not modified."
         ),
     )
     parser.add_argument("--slots-table", required=True)

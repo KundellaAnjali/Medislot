@@ -98,7 +98,6 @@ def promote_slot(detail):
             "joined_at": entry["joined_at"],
             "status": "ACTIVE",
             "expires_at": expires_at,
-            "event_published": False,
         }
         try:
             now = utc_now()
@@ -219,8 +218,6 @@ def publish_unconfirmed_offer(lock):
     ).get("Item")
     if not offer:
         raise RuntimeError(f"Active waitlist offer {offer_id} was not found.")
-    if offer.get("event_published"):
-        return {"success": True, "offer_id": offer_id}
     publish_event(
         "WaitlistHoldOfferIssued",
         {
@@ -233,12 +230,6 @@ def publish_unconfirmed_offer(lock):
             "expires_at": offer["expires_at"],
             "status": "ACTIVE",
         },
-    )
-    offers.update_item(
-        Key={"offer_id": offer_id},
-        UpdateExpression="SET event_published = :published",
-        ConditionExpression="status = :active",
-        ExpressionAttributeValues={":published": True, ":active": "ACTIVE"},
     )
     return {"success": True, "offer_id": offer_id}
 
@@ -282,7 +273,6 @@ def expire_offer(offer):
             "joined_at": next_entry["joined_at"],
             "status": "ACTIVE",
             "expires_at": expires_at,
-            "event_published": False,
         }
     patient_membership_key = {
         "slot_id": {"N": str(slot_id)},

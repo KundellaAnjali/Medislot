@@ -12,10 +12,14 @@ logger.setLevel(logging.INFO)
 
 SENDER_EMAIL = os.environ["NOTIFICATION_SENDER_EMAIL"]
 NOTIFICATIONS_TABLE = boto3.resource("dynamodb").Table(
-    os.environ["EMAIL_NOTIFICATIONS_TABLE_NAME"]
+    os.environ["NOTIFICATIONS_TABLE_NAME"]
 )
 SES = boto3.client("ses")
 DELIVERY_LEASE_SECONDS = 60
+
+
+def notification_record_id(appointment_id, detail_type):
+    return appointment_id * 2 + int(detail_type == "AppointmentCancelled")
 
 
 def _claim_notification(notification_id, appointment_id, detail_type):
@@ -171,7 +175,7 @@ def lambda_handler(event, context):
     if appointment_id <= 0 or not recipient or not slot_time:
         raise ValueError("Appointment notification event contains invalid fields.")
 
-    notification_id = f"{appointment_id}:{detail_type}"
+    notification_id = notification_record_id(appointment_id, detail_type)
     if not _claim_notification(notification_id, appointment_id, detail_type):
         return {"status": "duplicate", "appointment_id": appointment_id}
 

@@ -23,7 +23,6 @@ class RescheduleCursor:
             "slot_id": 22,
             "slot_start_time": "2026-11-02T11:00:00+05:30",
             "status": "BOOKED",
-            "appointment_status": "CONFIRMED",
         }
         self.appointments = [self.appointment]
         self.rowcount = 0
@@ -80,11 +79,6 @@ class FakeTable:
 
     def query(self, **kwargs):
         return {"Items": self.state["queue"]}
-
-    def update_item(self, **kwargs):
-        offer_id = kwargs["Key"]["offer_id"]
-        self.state["offers"][offer_id]["event_published"] = True
-
 
 class FakeDynamoDB:
     def __init__(self, state):

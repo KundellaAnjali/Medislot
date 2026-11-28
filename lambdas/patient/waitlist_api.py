@@ -320,7 +320,6 @@ def patient_has_active_booking(patient_id, doctor_id, slot_id):
                   AND doctor_id = %s
                   AND slot_id = %s
                   AND status = 'BOOKED'
-                  AND appointment_status = 'CONFIRMED'
                 LIMIT 1
                 """,
                 (patient_id, doctor_id, slot_id),

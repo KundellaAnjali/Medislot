@@ -219,9 +219,9 @@ CREATE TABLE IF NOT EXISTS blackout_dates (
 
     doctor_id INT NOT NULL,
 
-    start_datetime DATETIME NOT NULL,
+    start_date DATE NOT NULL,
 
-    end_datetime DATETIME NOT NULL,
+    end_date DATE NOT NULL,
 
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
@@ -249,9 +249,6 @@ CREATE TABLE IF NOT EXISTS appointments (
     consultation_type_id INT
         NOT NULL,
 
-    appointment_status VARCHAR(50)
-        NOT NULL,
-
     appointment_datetime DATETIME
         NOT NULL,
 
@@ -263,7 +260,6 @@ CREATE TABLE IF NOT EXISTS appointments (
 
     INDEX idx_appointments_completion (
         status,
-        appointment_status,
         slot_start_time,
         appointment_datetime
     ),

@@ -124,11 +124,11 @@
           </div>
           {% if profile.is_verified %}
             <form class="blackout-form" method="post" action="{{ url_for('add_blackout') }}" id="blackout-form">
-              <label for="blackout-start">Starts<input id="blackout-start" name="start_datetime" type="datetime-local" min="{{ schedule.date }}T00:00" required></label>
-              <label for="blackout-end">Ends<input id="blackout-end" name="end_datetime" type="datetime-local" min="{{ schedule.date }}T00:00" required></label>
+              <label for="blackout-start">Start date<input id="blackout-start" name="start_date" type="date" min="{{ schedule.date }}" required></label>
+              <label for="blackout-end">End date<input id="blackout-end" name="end_date" type="date" min="{{ schedule.date }}" required></label>
               <button class="button primary" type="submit"><span aria-hidden="true">+</span> Add blackout</button>
             </form>
-            <p class="form-hint" id="blackout-form-hint" aria-live="polite">The end time must be after the start time.</p>
+            <p class="form-hint" id="blackout-form-hint" aria-live="polite">The end date includes the full selected day.</p>
           {% else %}
             <p class="notice verification-notice">Complete your doctor profile verification to manage blackout windows.</p>
           {% endif %}
@@ -192,8 +192,8 @@
                   <div class="schedule-card-type"><span class="schedule-field-label">Consultation type</span><strong>{{ slot.consultation_name or 'Consultation' }}</strong><span class="schedule-type-meta">{% if slot.consultation_fee is not none %}Fee {{ '%.2f'|format(slot.consultation_fee|float) }}{% else %}Fee unavailable{% endif %} · {% if slot.duration_minutes is not none %}{{ slot.duration_minutes }} min{% else %}Duration unavailable{% endif %}</span></div>
                   <div class="schedule-card-patients"><span class="schedule-field-label">Patient name</span>
                     {% for appointment in slot.appointments %}
-                      {% set appointment_status = appointment.appointment_status|default('CONFIRMED')|upper %}
-                      {% set badge_class = 'status-booked' if appointment_status == 'CONFIRMED' else ('status-pending' if appointment_status == 'PENDING' else ('status-cancelled' if appointment_status == 'CANCELLED' else ('status-no-show' if appointment_status == 'NO_SHOW' else 'status-completed'))) %}
+                      {% set appointment_status = appointment.status|default('BOOKED')|upper %}
+                      {% set badge_class = 'status-booked' if appointment_status == 'BOOKED' else ('status-pending' if appointment_status == 'PENDING' else ('status-cancelled' if appointment_status == 'CANCELLED' else ('status-no-show' if appointment_status == 'NO_SHOW' else 'status-completed'))) %}
                       <div class="schedule-patient">
                         <button class="patient-name-link" type="button"
                           data-open-appointment-details
@@ -206,9 +206,9 @@
                           data-consultation="{{ slot.consultation_name or 'Consultation' }}"
                           data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else 'Not available' }}"
                           data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else 'Not available' }}"
-                          data-appointment-status="{{ 'Booked' if appointment_status == 'CONFIRMED' else appointment_status|replace('_', ' ')|title }}">{{ appointment.first_name|title }} {{ appointment.last_name|title }}</button>
+                          data-appointment-status="{{ 'Booked' if appointment_status == 'BOOKED' else appointment_status|replace('_', ' ')|title }}">{{ appointment.first_name|title }} {{ appointment.last_name|title }}</button>
                         <span class="schedule-id">Patient ID {{ appointment.patient_id }} | Booking #{{ appointment.appointment_id }}</span>
-                        <span class="status-badge {{ badge_class }}">{{ 'Booked' if appointment_status == 'CONFIRMED' else appointment_status|replace('_', ' ')|title }}</span>
+                        <span class="status-badge {{ badge_class }}">{{ 'Booked' if appointment_status == 'BOOKED' else appointment_status|replace('_', ' ')|title }}</span>
                       </div>
                     {% else %}
                       <span class="muted">No patient assigned</span>
@@ -328,11 +328,10 @@
             <div class="patient-appointment-list">
               {% for appointment in appointments %}
                 {% set appointment_status = appointment.status|default('BOOKED')|upper %}
-                {% set booking_status = appointment.appointment_status|default('')|upper %}
-                {% set is_cancelled = appointment_status in ['CANCELLED', 'CANCELED'] or booking_status in ['CANCELLED', 'CANCELED'] %}
-                {% set is_completed = appointment_status == 'COMPLETED' or booking_status == 'COMPLETED' %}
-                {% set is_no_show = appointment_status == 'NO_SHOW' or booking_status == 'NO_SHOW' %}
-                {% set is_booked = not is_cancelled and not is_completed and not is_no_show and appointment_status == 'BOOKED' and booking_status == 'CONFIRMED' %}
+                {% set is_cancelled = appointment_status in ['CANCELLED', 'CANCELED'] %}
+                {% set is_completed = appointment_status == 'COMPLETED' %}
+                {% set is_no_show = appointment_status == 'NO_SHOW' %}
+                {% set is_booked = appointment_status == 'BOOKED' %}
                 {% set status_label = 'Cancelled' if is_cancelled else 'Completed' if is_completed else 'No Show' if is_no_show else 'Booked' %}
                 {% set status_filter_value = 'cancelled' if is_cancelled else 'completed' if is_completed else 'no_show' if is_no_show else 'booked' %}
                 {% set status_class = 'status-cancelled' if is_cancelled else 'status-completed' if is_completed else 'status-no-show' if is_no_show else 'status-booked' %}
@@ -936,17 +935,17 @@
     const blackoutHint = document.getElementById('blackout-form-hint');
     blackoutStart?.addEventListener('change', () => {
       blackoutEnd.min = blackoutStart.value || blackoutEnd.min;
-      if (blackoutEnd.value && blackoutEnd.value <= blackoutStart.value) {
+      if (blackoutEnd.value && blackoutEnd.value < blackoutStart.value) {
         blackoutEnd.value = '';
       }
       blackoutHint.textContent = blackoutStart.value
-        ? 'Choose an end time after the selected start.'
-        : 'The end time must be after the start time.';
+        ? 'Choose an end date on or after the selected start date.'
+        : 'The end date includes the full selected day.';
     });
     blackoutForm?.addEventListener('submit', event => {
-      if (blackoutStart.value && blackoutEnd.value && blackoutEnd.value <= blackoutStart.value) {
+      if (blackoutStart.value && blackoutEnd.value && blackoutEnd.value < blackoutStart.value) {
         event.preventDefault();
-        blackoutEnd.setCustomValidity('Choose an end time after the start time.');
+        blackoutEnd.setCustomValidity('Choose an end date on or after the selected start date.');
         blackoutEnd.reportValidity();
       }
     });

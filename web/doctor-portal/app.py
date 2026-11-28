@@ -3,9 +3,10 @@ import logging
 import os
 import uuid
 from time import perf_counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from functools import wraps
 from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import requests
 from flask import Flask, flash, g, jsonify, redirect, render_template, request, session, url_for
@@ -39,7 +40,7 @@ app.config.update(
 Session(app)
 
 API_BASE_URL = os.environ["MEDISLOT_API_BASE_URL"].rstrip("/") + "/"
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def format_display_date(value):
@@ -1637,13 +1638,16 @@ def save_availability():
 @doctor_required
 @with_api_errors
 def add_blackout():
+    start_date = request.form.get("start_date", "").strip()
+    end_date = request.form.get("end_date", "").strip()
+    if not start_date or not end_date:
+        flash("Start date and end date are required.", "error")
+        return redirect(url_for("doctor_dashboard", view="blackout-view"))
     try:
-        start_datetime = parse_india_datetime(
-            request.form.get("start_datetime", "")
-        )
-        end_datetime = parse_india_datetime(
-            request.form.get("end_datetime", "")
-        )
+        parsed_start = date.fromisoformat(start_date)
+        parsed_end = date.fromisoformat(end_date)
+        if parsed_end < parsed_start:
+            raise ValueError("End date must be on or after start date.")
     except ValueError as error:
         flash(str(error), "error")
         return redirect(url_for("doctor_dashboard", view="blackout-view"))
@@ -1651,8 +1655,8 @@ def add_blackout():
         "POST",
         "/doctors/me/blackouts",
         json_body={
-            "start_datetime": start_datetime,
-            "end_datetime": end_datetime,
+            "start_date": parsed_start.isoformat(),
+            "end_date": parsed_end.isoformat(),
         },
     )
     flash("Blackout day added.", "success")

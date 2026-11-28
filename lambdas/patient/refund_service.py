@@ -1,6 +1,7 @@
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 
 import boto3
@@ -8,7 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 
 logger = logging.getLogger(__name__)
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 parameter_cache = {}
 ssm = None
 

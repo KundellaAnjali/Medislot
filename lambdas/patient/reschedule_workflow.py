@@ -1,7 +1,8 @@
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
@@ -54,7 +55,7 @@ def validate_and_claim(event, context):
                        a.consultation_type_id,
                        COALESCE(a.slot_start_time, a.appointment_datetime)
                            AS slot_start_time,
-                       a.status, a.appointment_status
+                       a.status
                 FROM appointments a
                 JOIN patients p ON p.patient_id = a.patient_id
                 WHERE a.appointment_id = %s AND p.user_id = %s
@@ -65,10 +66,7 @@ def validate_and_claim(event, context):
             appointment = cursor.fetchone()
             if not appointment:
                 raise RescheduleError("Appointment was not found.")
-            if (
-                appointment["status"] != "BOOKED"
-                or appointment["appointment_status"] != "CONFIRMED"
-            ):
+            if appointment["status"] != "BOOKED":
                 raise RescheduleError("Only confirmed appointments can be rescheduled.")
             old_start = as_india(appointment["slot_start_time"])
             now = india_now()
@@ -198,7 +196,6 @@ def update_appointment(event, context):
                 WHERE appointment_id = %s AND patient_id = %s
                   AND doctor_id = %s AND slot_id = %s
                   AND slot_start_time = %s AND status = 'BOOKED'
-                  AND appointment_status = 'CONFIRMED'
                 """,
                 (
                     claim["target_slot_id"],
@@ -240,7 +237,7 @@ def compensate(event, context):
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT slot_id, slot_start_time, status, appointment_status
+                SELECT slot_id, slot_start_time, status
                 FROM appointments
                 WHERE appointment_id = %s AND patient_id = %s
                 FOR UPDATE
@@ -257,7 +254,6 @@ def compensate(event, context):
                 int(current["slot_id"]) == int(claim["target_slot_id"])
                 and current_start == claim["target_slot_start_time"]
                 and current["status"] == "BOOKED"
-                and current["appointment_status"] == "CONFIRMED"
             ):
                 cursor.execute(
                     """
@@ -422,7 +418,7 @@ def as_india(value):
         parsed = value
     else:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+05:30"))
-    return parsed.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    return parsed.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
 
 
 def as_db_datetime(value):

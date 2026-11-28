@@ -51,7 +51,7 @@
         </section>
         {% set active_bookings = namespace(count=0) %}
         {% for appointment in appointments %}
-          {% if appointment.status == 'BOOKED' and appointment.appointment_status == 'CONFIRMED' %}
+          {% if appointment.status == 'BOOKED' %}
             {% set active_bookings.count = active_bookings.count + 1 %}
           {% endif %}
         {% endfor %}
@@ -108,11 +108,11 @@
         <p class="schedule-filter-count" id="patient-appointment-count" aria-live="polite"></p>
         <div class="patient-appointment-list">
           {% for appointment in appointments %}
-            {% set active = appointment.status == 'BOOKED' and appointment.appointment_status == 'CONFIRMED' %}
+            {% set active = appointment.status == 'BOOKED' %}
             {% set upcoming_active = active and not appointment.is_past %}
-            {% set is_cancelled = appointment.status in ['CANCELLED', 'CANCELED'] or appointment.appointment_status in ['CANCELLED', 'CANCELED'] %}
-            {% set is_no_show = appointment.status == 'NO_SHOW' or appointment.appointment_status == 'NO_SHOW' %}
-            {% set is_completed = appointment.status == 'COMPLETED' or appointment.appointment_status == 'COMPLETED' %}
+            {% set is_cancelled = appointment.status in ['CANCELLED', 'CANCELED'] %}
+            {% set is_no_show = appointment.status == 'NO_SHOW' %}
+            {% set is_completed = appointment.status == 'COMPLETED' %}
             {% set status_key = 'cancelled' if is_cancelled else 'no_show' if is_no_show else 'completed' if is_completed else 'booked' if active else 'hidden' %}
             {% set appointment_status = 'Cancelled' if is_cancelled else 'Not visited' if is_no_show else 'Completed' if is_completed else 'Booked' %}
             {% set appointment_badge = 'status-cancelled' if is_cancelled else 'status-no-show' if is_no_show else 'status-completed' if is_completed else 'status-booked' %}

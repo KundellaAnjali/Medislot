@@ -5,7 +5,8 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
@@ -31,7 +32,7 @@ RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 IST_SLOT_TIME_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
 )
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")

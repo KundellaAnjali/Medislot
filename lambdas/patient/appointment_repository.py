@@ -1,7 +1,8 @@
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -13,7 +14,7 @@ logger.setLevel(logging.INFO)
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
 ssm = boto3.client("ssm")
 parameter_cache = {}
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def india_datetime(value):
@@ -82,7 +83,7 @@ class AppointmentRepository:
                     """
                     SELECT 1 FROM appointments
                     WHERE patient_id = %s AND doctor_id = %s AND slot_id = %s
-                      AND (status = 'BOOKED' OR appointment_status = 'CONFIRMED')
+                      AND status = 'BOOKED'
                     LIMIT 1
                     """,
                     (patient_id, doctor_id, slot_id),
@@ -100,7 +101,7 @@ class AppointmentRepository:
                     WHERE patient_id = %s
                       AND doctor_id = %s
                       AND slot_start_time > %s
-                      AND (status = 'BOOKED' OR appointment_status = 'CONFIRMED')
+                      AND status = 'BOOKED'
                     """,
                     (
                         patient_id,
@@ -143,9 +144,6 @@ class AppointmentRepository:
                     slot_start_time.replace("Z", "+05:30")
                 ).replace(tzinfo=None)
                 transaction_id = f"PAY-{uuid.uuid4().hex.upper()}"
-                appointment_status = (
-                    "CONFIRMED" if payment_outcome == "SUCCESS" else "CANCELLED"
-                )
                 booking_status = (
                     "BOOKED" if payment_outcome == "SUCCESS" else "CANCELLED"
                 )
@@ -154,16 +152,15 @@ class AppointmentRepository:
                     """
                     INSERT INTO appointments
                         (patient_id, doctor_id, slot_id, consultation_type_id,
-                         appointment_status, appointment_datetime,
-                         slot_start_time, status, cancelled_by, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP(6))
+                         appointment_datetime, slot_start_time, status,
+                         cancelled_by, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP(6))
                     """,
                     (
                         patient_id,
                         doctor_id,
                         slot_id,
                         consultation_type_id,
-                        appointment_status,
                         appointment_start,
                         appointment_start,
                         booking_status,
@@ -210,7 +207,6 @@ class AppointmentRepository:
                     "status": (
                         "BOOKED" if payment_outcome == "SUCCESS" else "PAYMENT_FAILED"
                     ),
-                    "appointment_status": appointment_status,
                     "payment_method": payment_method,
                     "payment_status": payment_outcome,
                     "transaction_id": transaction_id,
@@ -259,8 +255,7 @@ class AppointmentRepository:
                     SELECT appointment_id, patient_id, doctor_id, slot_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS slot_start_time,
-                           COALESCE(status, 'BOOKED') AS status,
-                           appointment_status
+                           COALESCE(status, 'BOOKED') AS status
                     FROM appointments
                     WHERE appointment_id = %s
                     FOR UPDATE
@@ -330,7 +325,6 @@ class AppointmentRepository:
                         )
                     if single_appointment and (
                         selected["status"] != "BOOKED"
-                        or selected["appointment_status"] != "CONFIRMED"
                     ):
                         raise AppointmentRepositoryError(
                             409, "Only a booked appointment can be cancelled individually."
@@ -353,8 +347,7 @@ class AppointmentRepository:
                             WHERE doctor_id = %s
                               AND slot_id = %s
                               AND COALESCE(slot_start_time, appointment_datetime) = %s
-                              AND (status = 'BOOKED'
-                                   OR appointment_status = 'CONFIRMED')
+                              AND status = 'BOOKED'
                             ORDER BY appointment_id
                             FOR UPDATE
                             """,
@@ -508,7 +501,7 @@ class AppointmentRepository:
                     cursor.execute(
                         """
                         UPDATE appointments
-                        SET status = 'CANCELLED', appointment_status = 'CANCELLED',
+                        SET status = 'CANCELLED',
                             cancelled_by = %s
                         WHERE appointment_id = %s AND status = 'BOOKED'
                         """,
@@ -636,8 +629,7 @@ class AppointmentRepository:
                     SELECT appointment_id, patient_id, doctor_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS appointment_datetime,
-                           COALESCE(status, 'BOOKED') AS status,
-                           appointment_status
+                           COALESCE(status, 'BOOKED') AS status
                     FROM appointments
                     WHERE appointment_id = %s
                     FOR UPDATE
@@ -663,9 +655,7 @@ class AppointmentRepository:
                     raise AppointmentRepositoryError(
                         404, "Appointment was not found."
                     )
-                if appointment["status"] != "BOOKED" or (
-                    appointment["appointment_status"] != "CONFIRMED"
-                ):
+                if appointment["status"] != "BOOKED":
                     raise AppointmentRepositoryError(
                         409, "Only a booked appointment can be marked as a no-show."
                     )
@@ -703,10 +693,9 @@ class AppointmentRepository:
                 cursor.execute(
                     """
                     UPDATE appointments
-                    SET status = 'NO_SHOW', appointment_status = 'NO_SHOW'
+                    SET status = 'NO_SHOW'
                     WHERE appointment_id = %s
                       AND status = 'BOOKED'
-                      AND appointment_status = 'CONFIRMED'
                     """,
                     (appointment_id,),
                 )
@@ -761,7 +750,7 @@ class AppointmentRepository:
                 cursor.execute(
                     """
                     SELECT a.appointment_id, a.patient_id, a.doctor_id,
-                           a.slot_id, a.status, a.appointment_status,
+                           a.slot_id, a.status,
                            COALESCE(a.slot_start_time, a.appointment_datetime)
                                AS appointment_datetime,
                            ct.duration_minutes
@@ -789,9 +778,7 @@ class AppointmentRepository:
                     )
                 if int(doctor["doctor_id"]) != int(appointment["doctor_id"]):
                     raise AppointmentRepositoryError(404, "Appointment was not found.")
-                if appointment["status"] != "BOOKED" or (
-                    appointment["appointment_status"] != "CONFIRMED"
-                ):
+                if appointment["status"] != "BOOKED":
                     raise AppointmentRepositoryError(
                         409, "Only a booked appointment can be marked completed."
                     )
@@ -807,9 +794,8 @@ class AppointmentRepository:
                 cursor.execute(
                     """
                     UPDATE appointments
-                    SET status = 'COMPLETED', appointment_status = 'COMPLETED'
+                    SET status = 'COMPLETED'
                     WHERE appointment_id = %s AND status = 'BOOKED'
-                      AND appointment_status = 'CONFIRMED'
                     """,
                     (appointment_id,),
                 )
@@ -866,10 +852,8 @@ class AppointmentRepository:
                     UPDATE appointments AS a
                     JOIN consultation_types AS ct
                       ON ct.consultation_type_id = a.consultation_type_id
-                    SET a.status = 'COMPLETED',
-                        a.appointment_status = 'COMPLETED'
+                    SET a.status = 'COMPLETED'
                     WHERE a.status = 'BOOKED'
-                      AND a.appointment_status = 'CONFIRMED'
                       AND DATE_ADD(
                           COALESCE(a.slot_start_time, a.appointment_datetime),
                           INTERVAL ct.duration_minutes MINUTE
@@ -956,32 +940,20 @@ class AppointmentRepository:
                     filter_params.append(appointment_date)
                 if appointment_status == "booked":
                     filters.append(
-                        "COALESCE(a.status, 'BOOKED') = 'BOOKED' "
-                        "AND a.appointment_status = 'CONFIRMED'"
+                        "COALESCE(a.status, 'BOOKED') = 'BOOKED'"
                     )
                 elif appointment_status == "cancelled":
                     filters.append(
-                        "(a.status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.appointment_status IN ('CANCELLED', 'CANCELED'))"
+                        "a.status IN ('CANCELLED', 'CANCELED')"
                     )
                 elif appointment_status == "completed":
-                    filters.append(
-                        "(a.status = 'COMPLETED' "
-                        "OR a.appointment_status = 'COMPLETED')"
-                    )
+                    filters.append("a.status = 'COMPLETED'")
                 elif appointment_status == "no_show":
-                    filters.append(
-                        "(a.status = 'NO_SHOW' "
-                        "OR a.appointment_status = 'NO_SHOW')"
-                    )
+                    filters.append("a.status = 'NO_SHOW'")
                 elif appointment_status == "all":
                     filters.append(
-                        "(COALESCE(a.status, 'BOOKED') = 'BOOKED' "
-                        "AND a.appointment_status = 'CONFIRMED') "
-                        "OR a.status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.appointment_status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.status IN ('COMPLETED', 'NO_SHOW') "
-                        "OR a.appointment_status IN ('COMPLETED', 'NO_SHOW')"
+                        "COALESCE(a.status, 'BOOKED') IN "
+                        "('BOOKED', 'CANCELLED', 'CANCELED', 'COMPLETED', 'NO_SHOW')"
                     )
                 if search:
                     filters.append(
@@ -1001,7 +973,7 @@ class AppointmentRepository:
                            COALESCE(a.slot_start_time, a.appointment_datetime)
                                AS slot_start_time,
                            COALESCE(a.status, 'BOOKED') AS status,
-                           a.appointment_status, a.cancelled_by, a.created_at,
+                           a.cancelled_by, a.created_at,
                            ct.consultation_name AS consultation_type,
                            p.status AS payment_status,
                            p.payment_method,
@@ -1096,7 +1068,7 @@ class AppointmentRepository:
                            COALESCE(a.slot_start_time, a.appointment_datetime)
                                AS slot_start_time,
                            COALESCE(a.status, 'BOOKED') AS status,
-                           a.appointment_status, a.cancelled_by, a.created_at,
+                           a.cancelled_by, a.created_at,
                            ct.consultation_name AS consultation_type,
                            p.status AS payment_status,
                            p.payment_method,

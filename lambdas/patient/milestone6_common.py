@@ -2,6 +2,7 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import boto3
 
@@ -18,7 +19,7 @@ ssm = boto3.client("ssm")
 eventbridge = boto3.client("events")
 cloudwatch = boto3.client("cloudwatch")
 parameter_cache = {}
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def response(status_code, payload):

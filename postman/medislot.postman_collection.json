@@ -643,7 +643,7 @@
               }
             },
             "url": "{{baseUrl}}/doctors/me/blackouts",
-            "description": "Provide either start_datetime/end_datetime as UTC ISO-8601 timestamps, or start_date/end_date as YYYY-MM-DD dates."
+            "description": "Provide inclusive start_date and end_date values as YYYY-MM-DD dates. The full end date is blacked out."
           },
           "response": []
         },

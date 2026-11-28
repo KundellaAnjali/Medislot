@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -15,7 +16,7 @@ except ImportError:
 IDEMPOTENCY_TTL_DAYS = 90
 EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "default")
 eventbridge = boto3.client("events")
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 class AppointmentServiceError(Exception):
@@ -109,7 +110,7 @@ class AppointmentService:
                     raise AppointmentServiceError(
                         error.status_code, str(error)
                     ) from error
-            self._publish_booking_event(cached, idempotency_key)
+            self._publish_booking_event(cached)
             payload.pop("_notification", None)
             return payload, False
 
@@ -141,15 +142,9 @@ class AppointmentService:
                 error.status_code, str(error)
             ) from error
 
-        self._store_dynamodb_record(idempotency_key, request_hash, payload)
-        self._publish_booking_event(
-            {
-                "request_hash": request_hash,
-                "response_payload": payload,
-                "event_published": False,
-            },
-            idempotency_key,
-        )
+        if payload.get("payment_status") != "SUCCESS":
+            self._store_dynamodb_record(idempotency_key, request_hash, payload)
+        self._publish_booking_event({"response_payload": payload})
         payload.pop("_notification", None)
         return payload, created
 
@@ -174,7 +169,6 @@ class AppointmentService:
                         payload, separators=(",", ":")
                     ),
                     "request_hash": request_hash,
-                    "event_published": False,
                     "created_at": now.isoformat(),
                     "expires_at": int(
                         (now + timedelta(days=IDEMPOTENCY_TTL_DAYS)).timestamp()
@@ -200,9 +194,7 @@ class AppointmentService:
                 503, "Could not persist the appointment idempotency record."
             ) from error
 
-    def _publish_booking_event(self, record, idempotency_key):
-        if record.get("event_published"):
-            return
+    def _publish_booking_event(self, record):
         payload = record["response_payload"]
         if payload.get("payment_status", "SUCCESS") != "SUCCESS":
             return
@@ -240,20 +232,6 @@ class AppointmentService:
             raise AppointmentServiceError(
                 503, "Appointment was saved, but its event could not be published."
             )
-        try:
-            self.idempotency_table.update_item(
-                Key={"idempotency_key": idempotency_key},
-                UpdateExpression="SET event_published = :published",
-                ConditionExpression="request_hash = :request_hash",
-                ExpressionAttributeValues={
-                    ":published": True,
-                    ":request_hash": record["request_hash"],
-                },
-            )
-        except (BotoCoreError, ClientError) as error:
-            raise AppointmentServiceError(
-                503, "Appointment was saved, but its event status could not be recorded."
-            ) from error
 
     @staticmethod
     def _validate_cached_request(record, request_hash):

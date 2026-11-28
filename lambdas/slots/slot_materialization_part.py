@@ -1,6 +1,7 @@
 import hashlib
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from time import perf_counter
+from zoneinfo import ZoneInfo
 
 from botocore.exceptions import ClientError
 
@@ -24,7 +25,7 @@ slots_table = dynamodb.Table(SLOT_TABLE_NAME)
 
 parameter_cache = {}
 METRIC_NAMESPACE = "MediSlot/Doctor"
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def publish_metric(metric_name, value, unit="Count"):
@@ -191,20 +192,7 @@ def materialize_for_doctor_day(
             is_blackout = False
 
             for blackout in blackout_rows:
-
-                blackout_start = blackout["start_datetime"].replace(
-                    tzinfo=INDIA_TIMEZONE
-                )
-
-                blackout_end = blackout["end_datetime"].replace(
-                    tzinfo=INDIA_TIMEZONE
-                )
-
-                # Overlap condition
-                if (
-                    slot_local < blackout_end
-                    and slot_end > blackout_start
-                ):
+                if blackout["start_date"] <= local_day <= blackout["end_date"]:
                     is_blackout = True
                     break
 
@@ -311,7 +299,7 @@ def materialize_handler(event, context):
             cursor.execute("SELECT doctor_id FROM doctors")
             doctors = cursor.fetchall()
             cursor.execute(
-                "SELECT doctor_id, start_datetime, end_datetime FROM blackout_dates"
+                "SELECT doctor_id, start_date, end_date FROM blackout_dates"
             )
             blackout_rows = cursor.fetchall()
 

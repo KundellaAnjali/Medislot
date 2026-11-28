@@ -63,10 +63,7 @@ class AppointmentCompletionTests(unittest.TestCase):
         )
         self.assertIn(") <= %s", connection.cursor_instance.query)
         self.assertIn("a.status = 'BOOKED'", connection.cursor_instance.query)
-        self.assertIn(
-            "a.appointment_status = 'CONFIRMED'",
-            connection.cursor_instance.query,
-        )
+        self.assertNotIn("appointment_status", connection.cursor_instance.query)
         self.assertTrue(connection.committed)
         self.assertFalse(connection.rolled_back)
         self.assertTrue(connection.closed)

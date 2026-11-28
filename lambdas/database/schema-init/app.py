@@ -517,29 +517,6 @@ def lambda_handler(event, context):
                     WHERE slot_start_time IS NULL
                     """
                 )
-            if "status" not in appointment_columns:
-                cursor.execute(
-                    """
-                    ALTER TABLE appointments
-                    ADD COLUMN status VARCHAR(32) NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    UPDATE appointments
-                    SET status = CASE
-                        WHEN appointment_status = 'CONFIRMED' THEN 'BOOKED'
-                        ELSE appointment_status
-                    END
-                    WHERE status IS NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    ALTER TABLE appointments
-                    MODIFY status VARCHAR(32) NOT NULL DEFAULT 'BOOKED'
-                    """
-                )
             if "cancelled_by" not in appointment_columns:
                 cursor.execute(
                     "ALTER TABLE appointments ADD COLUMN cancelled_by VARCHAR(16) NULL"
@@ -561,7 +538,6 @@ def lambda_handler(event, context):
                     "idx_appointments_completion",
                     (
                         "status",
-                        "appointment_status",
                         "slot_start_time",
                         "appointment_datetime",
                     ),

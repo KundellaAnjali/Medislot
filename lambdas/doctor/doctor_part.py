@@ -1,9 +1,10 @@
 import json
 import logging
 import os
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from time import perf_counter
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -26,7 +27,7 @@ dynamodb = boto3.resource("dynamodb")
 slots_table = dynamodb.Table(SLOT_TABLE_NAME)
 parameter_cache = {}
 METRIC_NAMESPACE = "MediSlot/Doctor"
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 CONSULTATION_RULES = {
     "Quick Consult": (15, 1),
@@ -1131,54 +1132,41 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
     if not tail and method == "GET":
         cursor.execute(
             """
-            SELECT blackout_id, start_datetime, end_datetime
-            FROM blackout_dates WHERE doctor_id = %s ORDER BY start_datetime
+            SELECT blackout_id, start_date, end_date
+            FROM blackout_dates WHERE doctor_id = %s ORDER BY start_date
             """,
             (doctor_id,),
         )
         blackouts = cursor.fetchall()
         for blackout in blackouts:
-            blackout["start_display"] = blackout["start_datetime"].replace(
-                tzinfo=INDIA_TIMEZONE
-            ).strftime("%d %b %Y %H:%M IST")
-            blackout["end_display"] = blackout["end_datetime"].replace(
-                tzinfo=INDIA_TIMEZONE
-            ).strftime("%d %b %Y %H:%M IST")
+            blackout["start_display"] = blackout["start_date"].strftime("%d %b %Y")
+            blackout["end_display"] = blackout["end_date"].strftime("%d %b %Y")
         return response(200, {"blackouts": blackouts})
     if not tail and method == "POST":
-        if body.get("start_datetime") and body.get("end_datetime"):
-            start_utc = parse_india_datetime(body["start_datetime"])
-            end_utc = parse_india_datetime(body["end_datetime"])
-        else:
-            start_day = date.fromisoformat(
-                body.get("start_date", body.get("date", ""))
-            )
-            end_day = date.fromisoformat(
-                body.get("end_date", body.get("date", ""))
-            )
-            if end_day < start_day:
-                raise ValueError("end_date must be on or after start_date")
-            start_utc, _ = india_day_bounds(start_day)
-            _, end_utc = india_day_bounds(end_day)
-        if end_utc <= start_utc:
-            raise ValueError("Blackout end must be after its start")
+        try:
+            start_day = date.fromisoformat(body.get("start_date", ""))
+            end_day = date.fromisoformat(body.get("end_date", ""))
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "start_date and end_date must use YYYY-MM-DD format"
+            ) from error
+        if end_day < start_day:
+            raise ValueError("end_date must be on or after start_date")
+        start_ist, _ = india_day_bounds(start_day)
+        _, end_ist = india_day_bounds(end_day)
         locked_slots = lock_unbooked_slots_for_blackout(
             doctor_id,
-            start_utc,
-            end_utc,
+            start_ist,
+            end_ist,
         )
         committed = False
         try:
             cursor.execute(
                 """
-                INSERT INTO blackout_dates (doctor_id, start_datetime, end_datetime)
+                INSERT INTO blackout_dates (doctor_id, start_date, end_date)
                 VALUES (%s, %s, %s)
                 """,
-                (
-                    doctor_id,
-                    start_utc.replace(tzinfo=None),
-                    end_utc.replace(tzinfo=None),
-                ),
+                (doctor_id, start_day, end_day),
             )
             blackout_id = cursor.lastrowid
             connection.commit()
@@ -1186,12 +1174,12 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
 
             delete_slots_for_blackout(
                 doctor_id,
-                start_utc,
-                end_utc,
+                start_ist,
+                end_ist,
             )
             queue_slot_materialization(
-                start_utc.date(),
-                (end_utc - timedelta(microseconds=1)).date(),
+                start_day,
+                end_day,
             )
         except Exception:
             if not committed:
@@ -1209,7 +1197,7 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
 
         cursor.execute(
             """
-            SELECT blackout_id, start_datetime, end_datetime
+            SELECT blackout_id, start_date, end_date
             FROM blackout_dates
             WHERE blackout_id = %s
             AND doctor_id = %s
@@ -1222,10 +1210,8 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
         if not removed_blackout:
             raise LookupError("Blackout date not found")
 
-        affected_day = removed_blackout["start_datetime"].date()
-        last_affected_day = (
-            removed_blackout["end_datetime"] - timedelta(microseconds=1)
-        ).date()
+        affected_day = removed_blackout["start_date"]
+        last_affected_day = removed_blackout["end_date"]
 
         cursor.execute(
             "DELETE FROM blackout_dates WHERE blackout_id = %s AND doctor_id = %s",
@@ -1293,11 +1279,11 @@ def get_day_schedule(cursor, doctor_id, query):
             f"""
             SELECT a.slot_id, a.appointment_id, a.patient_id,
                    a.created_at, p.first_name, p.last_name,
-                   p.phone_number, a.appointment_status
+                   p.phone_number, a.status
             FROM appointments a
             JOIN patients p ON p.patient_id = a.patient_id
             WHERE a.doctor_id = %s AND a.slot_id IN ({placeholders})
-              AND a.appointment_status IN ('CONFIRMED', 'COMPLETED', 'NO_SHOW')
+              AND a.status IN ('BOOKED', 'COMPLETED', 'NO_SHOW')
             ORDER BY a.appointment_id
             """,
             (doctor_id, *slot_ids),
@@ -1314,9 +1300,17 @@ def get_day_schedule(cursor, doctor_id, query):
         item["consultation_name"] = consultation.get("consultation_name", "")
         item["duration_minutes"] = consultation.get("duration_minutes")
         item["consultation_fee"] = consultation.get("fee")
+        item["slot_start_time"] = india_iso(
+            parse_india_datetime(item["slot_start_time"])
+        )
+        item["slot_end_time"] = india_iso(
+            parse_india_datetime(item["slot_end_time"])
+        )
         item["start_time"] = item["slot_start_time"]
         item["end_time"] = item["slot_end_time"]
-    slots.sort(key=lambda item: item["slot_start_time"])
+    slots.sort(
+        key=lambda item: parse_india_datetime(item["slot_start_time"])
+    )
     return response(200, {"date": local_day.isoformat(), "slots": slots})
 
 

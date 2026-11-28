@@ -1,7 +1,8 @@
 import json
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -32,7 +33,7 @@ slots_table = ddb.Table(SLOTS_TABLE_NAME)
 IDEMPOTENCY_TTL_DAYS = 90
 cloudwatch = boto3.client("cloudwatch")
 SLOT_DEACTIVATION_RETRIES = 5
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 class CancellationError(Exception):

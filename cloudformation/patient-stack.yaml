@@ -663,62 +663,18 @@ Resources:
             Queue: !GetAtt AppointmentNotificationsQueue.Arn
             BatchSize: 10
 
-  AppointmentEmailNotificationsTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: !Sub "${EnvironmentName}-appointment-email-notifications"
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: notification_id
-          AttributeType: S
-      KeySchema:
-        - AttributeName: notification_id
-          KeyType: HASH
-
-  AppointmentNotificationRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub "${EnvironmentName}-appointment-notification-role"
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: lambda.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-      Policies:
-        - PolicyName: SendAppointmentEmail
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - ses:SendEmail
-                Resource:
-                  - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/${NotificationSenderEmail}"
-                Condition:
-                  StringEquals:
-                    ses:FromAddress: !Ref NotificationSenderEmail
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                  - dynamodb:PutItem
-                  - dynamodb:UpdateItem
-                Resource: !GetAtt AppointmentEmailNotificationsTable.Arn
-
   AppointmentNotificationFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${EnvironmentName}-appointment-email-notification"
       Handler: appointment_notification.lambda_handler
       CodeUri: ../lambdas/patient/
-      Role: !GetAtt AppointmentNotificationRole.Arn
+      Role:
+        Fn::ImportValue: !Sub "${EnvironmentName}-AppointmentNotificationRoleArn"
       Environment:
         Variables:
           NOTIFICATION_SENDER_EMAIL: !Ref NotificationSenderEmail
-          EMAIL_NOTIFICATIONS_TABLE_NAME: !Ref AppointmentEmailNotificationsTable
+          NOTIFICATIONS_TABLE_NAME: !Sub "${EnvironmentName}-notifications"
 
   AppointmentBookedNotificationRule:
     Type: AWS::Events::Rule

@@ -131,7 +131,6 @@ def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):
                 WHERE patient_id = %s AND doctor_id = %s
                   AND slot_start_time > %s
                   AND status = 'BOOKED'
-                  AND appointment_status = 'CONFIRMED'
                 """,
                 (
                     patient_id,
@@ -161,10 +160,8 @@ def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):
                 """
                 INSERT INTO appointments
                     (patient_id, doctor_id, slot_id, consultation_type_id,
-                     appointment_status, appointment_datetime, slot_start_time,
-                     status, created_at)
-                VALUES (%s, %s, %s, %s, 'CONFIRMED', %s, %s, 'BOOKED',
-                        UTC_TIMESTAMP(6))
+                     appointment_datetime, slot_start_time, status, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 'BOOKED', UTC_TIMESTAMP(6))
                 """,
                 (
                     patient_id,

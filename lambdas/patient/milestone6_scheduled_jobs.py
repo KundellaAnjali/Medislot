@@ -1,5 +1,6 @@
 import logging
-from datetime import timedelta, timezone
+from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 
@@ -26,7 +27,7 @@ except ImportError:
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 cloudwatch = boto3.client("cloudwatch")
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def india_iso(value):
@@ -51,7 +52,6 @@ def reminder_lambda_handler(event, context):
                            a.slot_id, a.slot_start_time
                     FROM appointments a
                     WHERE a.status = 'BOOKED'
-                      AND a.appointment_status = 'CONFIRMED'
                       AND a.slot_start_time > %s
                       AND a.slot_start_time <= DATE_ADD(
                           %s, INTERVAL %s HOUR
@@ -103,7 +103,6 @@ def no_show_lambda_handler(event, context):
                 JOIN consultation_types ct
                   ON ct.consultation_type_id = a.consultation_type_id
                 WHERE a.status = 'BOOKED'
-                  AND a.appointment_status = 'CONFIRMED'
                   AND DATE_ADD(
                       DATE_ADD(
                           COALESCE(a.slot_start_time, a.appointment_datetime),
@@ -164,7 +163,6 @@ def mark_stale_no_show(appointment, refund_service, grace_minutes):
                            AS appointment_datetime
                 FROM appointments a
                 WHERE a.appointment_id = %s AND a.status = 'BOOKED'
-                  AND a.appointment_status = 'CONFIRMED'
                 FOR UPDATE
                 """,
                 (appointment["appointment_id"],),
@@ -195,9 +193,8 @@ def mark_stale_no_show(appointment, refund_service, grace_minutes):
             cursor.execute(
                 """
                 UPDATE appointments
-                SET status = 'NO_SHOW', appointment_status = 'NO_SHOW'
+                SET status = 'NO_SHOW'
                 WHERE appointment_id = %s AND status = 'BOOKED'
-                  AND appointment_status = 'CONFIRMED'
                 """,
                 (appointment["appointment_id"],),
             )

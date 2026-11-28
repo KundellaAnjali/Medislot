@@ -2,7 +2,8 @@ import json
 import logging
 import os
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -14,13 +15,23 @@ logger.setLevel(logging.INFO)
 
 METRIC_NAMESPACE = "MediSlot/Patient"
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
-INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")
 ssm = boto3.client("ssm")
 slots_table = dynamodb.Table(os.environ["SLOTS_TABLE_NAME"])
 parameter_cache = {}
+
+
+def parse_india_datetime(value):
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+05:30"))
+    return parsed.replace(tzinfo=INDIA_TIMEZONE)
+
+
+def india_iso(value):
+    precision = "microseconds" if value.microsecond else "seconds"
+    return value.isoformat(timespec=precision)
 
 
 class AvailabilityValidationError(Exception):
@@ -117,7 +128,7 @@ def get_slots(doctor_id, start_date, end_date):
         start_time,
         end_time,
     ):
-        slot_start = datetime.fromisoformat(slot["slot_start_time"])
+        slot_start = parse_india_datetime(slot["slot_start_time"])
         if slot_start <= now:
             continue
         if int(slot.get("status", 1)) != 1:
@@ -129,8 +140,8 @@ def get_slots(doctor_id, start_date, end_date):
                 "slot_id": int(slot["slot_id"]),
                 "doctor_id": int(slot["doctor_id"]),
                 "consultation_type_id": int(slot["consultation_type_id"]),
-                "start_time": slot["slot_start_time"],
-                "end_time": slot["slot_end_time"],
+                "start_time": india_iso(slot_start),
+                "end_time": india_iso(parse_india_datetime(slot["slot_end_time"])),
                 "capacity": capacity,
                 "booked_count": booked_count,
                 "available_seats": max(capacity - booked_count, 0),
@@ -138,7 +149,7 @@ def get_slots(doctor_id, start_date, end_date):
             }
         )
 
-    slots.sort(key=lambda slot: slot["start_time"])
+    slots.sort(key=lambda slot: parse_india_datetime(slot["start_time"]))
     return slots
 
 
@@ -182,7 +193,6 @@ def patient_booked_slot_ids(user_id, doctor_id, slots):
                   AND a.doctor_id = %s
                   AND a.slot_id IN ({placeholders})
                   AND a.status = 'BOOKED'
-                  AND a.appointment_status = 'CONFIRMED'
                 """,
                 (user_id, doctor_id, *slot_ids),
             )

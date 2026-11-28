@@ -76,6 +76,44 @@ class AppointmentBookingTimeTests(unittest.TestCase):
 
         idempotency_table.get_item.assert_not_called()
 
+    def test_successful_booking_does_not_store_idempotency_record(self):
+        idempotency_table = Mock()
+        idempotency_table.get_item.return_value = {}
+        repository = Mock()
+        repository.create_booking.return_value = (
+            {
+                "appointment_id": 7,
+                "patient_id": 3,
+                "doctor_id": 2,
+                "slot_id": 12,
+                "slot_start_time": "2026-11-29T10:00:00+05:30",
+                "payment_status": "SUCCESS",
+                "_notification": {"email": "patient@example.com"},
+            },
+            True,
+        )
+        service = AppointmentService(
+            repository=repository,
+            idempotency_table=idempotency_table,
+            get_slot=Mock(return_value={"slot_id": 12, "consultation_type_id": 4}),
+            validate_slot=Mock(),
+            reserve_slot=Mock(),
+            release_slot=Mock(),
+        )
+
+        with (
+            patch("appointment_service.datetime", FrozenDateTime),
+            patch.object(service, "_publish_booking_event"),
+        ):
+            service.book(
+                user_id=1,
+                key="request-key",
+                doctor_id=2,
+                slot_start_time="2026-11-29T10:00:00+05:30",
+            )
+
+        idempotency_table.put_item.assert_not_called()
+
     def test_dynamodb_cutoff_rounds_up_to_avoid_string_precision_bypass(self):
         slot = {
             "slot_start_time": "2026-11-28T12:00:00.900000+05:30",
