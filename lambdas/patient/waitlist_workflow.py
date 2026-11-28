@@ -2,7 +2,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -10,9 +10,9 @@ from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 try:
-    from .milestone6_common import active_offer_lock_key, get_parameter, publish_event, publish_metric, slot_key, utc_now
+    from .milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
 except ImportError:
-    from milestone6_common import active_offer_lock_key, get_parameter, publish_event, publish_metric, slot_key, utc_now
+    from milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,14 @@ def promote_slot(detail):
     slot = slots.get_item(Key=lock_key, ConsistentRead=True).get("Item")
     if not slot:
         raise RuntimeError("The freed appointment slot could not be found.")
+    if datetime.fromisoformat(start_time) <= india_now():
+        logger.info(
+            "Skipping waitlist promotion for past slot: doctor_id=%s slot_id=%s start_time=%s",
+            doctor_id,
+            slot_id,
+            start_time,
+        )
+        return {"success": True, "offer_id": None, "skipped": "SLOT_PAST"}
     active_lock_key = active_offer_lock_key(doctor_id, start_time)
     active_lock = client.get_item(
         TableName=IDEMPOTENCY_TABLE,
@@ -245,9 +253,13 @@ def expire_offer(offer):
         KeyConditionExpression=Key("slot_id").eq(slot_id),
         ScanIndexForward=True,
     )
-    next_entry = next(
-        (item for item in queue if item.get("status") == "WAITING"),
-        None,
+    next_entry = (
+        next(
+            (item for item in queue if item.get("status") == "WAITING"),
+            None,
+        )
+        if datetime.fromisoformat(start_time) > india_now()
+        else None
     )
     next_offer = None
     if next_entry:

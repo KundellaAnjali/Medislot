@@ -86,6 +86,27 @@ class WaitlistOfferAcceptanceTests(unittest.TestCase):
         connection.commit.assert_called_once()
         connection.close.assert_called_once()
 
+    def test_accept_offer_rejects_slot_that_has_already_started(self):
+        now = datetime(
+            2026, 12, 1, 10, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))
+        )
+        active_offer = {**self.offer, "expires_at": 1_800_000_000}
+
+        with (
+            patch.object(
+                waitlist_offer_api.offers,
+                "get_item",
+                return_value={"Item": active_offer},
+            ),
+            patch.object(waitlist_offer_api, "get_connection") as get_connection,
+        ):
+            with self.assertRaisesRegex(
+                waitlist_offer_api.OfferError, "slot has started"
+            ):
+                waitlist_offer_api.accept_offer(7, 123, now=now)
+
+        get_connection.assert_not_called()
+
     def test_commit_offer_deletes_the_correct_active_offer_lock(self):
         now = datetime(
             2026, 11, 28, 12, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))

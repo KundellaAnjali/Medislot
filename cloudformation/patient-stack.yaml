@@ -159,7 +159,7 @@ Resources:
     Properties:
       Description: Complete appointments after their consultation duration ends
       ScheduleExpression: rate(5 minutes)
-      State: DISABLED
+      State: ENABLED
       Targets:
         - Id: AppointmentCompletionTarget
           Arn: !GetAtt AppointmentCompletionFunction.Arn

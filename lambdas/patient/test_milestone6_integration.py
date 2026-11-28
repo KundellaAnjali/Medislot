@@ -129,6 +129,52 @@ class FakeDynamoClient:
 
 
 class Milestone6IntegrationTests(unittest.TestCase):
+    def test_past_slot_is_not_promoted(self):
+        state = {
+            "slot": {
+                "slot_id": 9,
+                "status": 1,
+                "booked_count": 0,
+                "capacity": 1,
+                "version": 1,
+            },
+            "lock": None,
+            "offers": {},
+            "queue": [
+                {
+                    "patient_id": 1,
+                    "consultation_type_id": 2,
+                    "waitlist_id": "first",
+                    "joined_at": "2026-11-01T10:00:00+05:30",
+                    "status": "WAITING",
+                }
+            ],
+        }
+        fake_client = FakeDynamoClient(state)
+        event = {
+            "doctor_id": 5,
+            "slot_id": 9,
+            "slot_start_time": "2026-11-02T10:00:00+05:30",
+            "status": "SEAT_FREED",
+        }
+        now = waitlist_workflow.datetime.fromisoformat(
+            "2026-11-02T10:00:00+05:30"
+        ) + waitlist_workflow.timedelta(minutes=1)
+
+        with (
+            patch.object(waitlist_workflow, "slots", FakeTable("slots", state)),
+            patch.object(waitlist_workflow, "client", fake_client),
+            patch.object(waitlist_workflow, "india_now", return_value=now),
+            patch.object(waitlist_workflow, "publish_event"),
+            patch.object(waitlist_workflow, "publish_metric"),
+        ):
+            result = waitlist_workflow.promote_slot(event)
+
+        self.assertEqual(result["skipped"], "SLOT_PAST")
+        self.assertIsNone(result["offer_id"])
+        self.assertEqual(fake_client.transaction_count, 0)
+        self.assertEqual(state["offers"], {})
+
     def test_reschedule_compensation_keeps_one_appointment_after_release_failure(self):
         connection = RescheduleConnection()
         claim = {
@@ -222,6 +268,13 @@ class Milestone6IntegrationTests(unittest.TestCase):
             patch.object(waitlist_workflow, "slots", FakeTable("slots", state)),
             patch.object(waitlist_workflow, "client", fake_client),
             patch.object(waitlist_workflow, "get_parameter", return_value=15),
+            patch.object(
+                waitlist_workflow,
+                "india_now",
+                return_value=waitlist_workflow.datetime.fromisoformat(
+                    "2026-11-01T10:00:00+05:30"
+                ),
+            ),
             patch.object(waitlist_workflow, "publish_event"),
             patch.object(waitlist_workflow, "publish_metric"),
         ):

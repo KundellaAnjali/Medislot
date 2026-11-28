@@ -110,6 +110,11 @@ def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):
     doctor_id = int(offer["doctor_id"])
     start_time = slot_key(offer["slot_start_time"])
     start = datetime.fromisoformat(start_time)
+    if start <= now:
+        raise OfferError(
+            409,
+            "Waitlist offer is no longer valid because the slot has started.",
+        )
     connection = (connection_factory or get_connection)()
     appointment_id = None
     try:
