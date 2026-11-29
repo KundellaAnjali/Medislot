@@ -714,6 +714,21 @@ def old_doctor_dashboard():
 def patient_dashboard():
     profile_response = g.authorized_profile_response
     profile = profile_response.get("profile") if profile_response else None
+    try:
+        email_notification_preferences = api_request(
+            "GET",
+            "/patients/me/email-notifications",
+        )
+    except ApiError as error:
+        if error.status_code in {401, 403}:
+            return patient_api_error(error)
+        app.logger.exception("Could not load patient email notification preferences")
+        flash("Email notification settings could not be loaded.", "error")
+        email_notification_preferences = {
+            "enabled": False,
+            "status": "UNAVAILABLE",
+            "email": profile.get("email") if profile else None,
+        }
     appointments_offset = max(
         request.args.get("appointments_offset", 0, type=int) or 0,
         0,
@@ -753,6 +768,7 @@ def patient_dashboard():
     return render_template(
         "patient_dashboard.html",
         profile=profile,
+        email_notification_preferences=email_notification_preferences,
         appointments=appointments,
         appointments_error=appointments_error,
         appointments_offset=appointments_offset,
@@ -1590,6 +1606,35 @@ def update_patient_profile():
     except ApiError as error:
         return patient_api_error(error, view="patient-profile-view")
     flash("Patient profile saved.", "success")
+    return redirect(url_for("patient_dashboard", view="patient-profile-view"))
+
+
+@app.post("/patient/notifications/email")
+@patient_required
+def update_patient_email_notifications():
+    enabled_value = request.form.get("enabled")
+    if enabled_value not in {"true", "false"}:
+        flash("Choose whether to enable or disable email notifications.", "error")
+        return redirect(url_for("patient_dashboard", view="patient-profile-view"))
+    try:
+        result = api_request(
+            "PUT",
+            "/patients/me/email-notifications",
+            json_body={"enabled": enabled_value == "true"},
+        )
+    except ApiError as error:
+        return patient_api_error(error, view="patient-profile-view")
+    if not isinstance(result, dict):
+        raise ApiError("Email notification API returned an invalid response.")
+    if result.get("status") == "PENDING_CONFIRMATION":
+        flash(
+            "Check your account email and confirm the SNS subscription to receive appointment notifications.",
+            "success",
+        )
+    elif result.get("enabled"):
+        flash("Appointment email notifications are enabled.", "success")
+    else:
+        flash("Appointment email notifications are disabled.", "success")
     return redirect(url_for("patient_dashboard", view="patient-profile-view"))
 
 

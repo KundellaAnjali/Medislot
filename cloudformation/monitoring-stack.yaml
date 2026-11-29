@@ -1,0 +1,426 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: MediSlot operational CloudWatch dashboard and alarms
+
+Parameters:
+  EnvironmentName:
+    Type: String
+  RDSIdentifier:
+    Type: String
+    Description: DB instance identifier exported by the data stack
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: Optional email recipient for CloudWatch alarm notifications
+
+Conditions:
+  HasAlarmEmail: !Not
+    - !Equals
+      - !Ref AlarmEmail
+      - ''
+
+Resources:
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${EnvironmentName}-medislot-alarms"
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: medislot-operations
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway requests and errors",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiName", "${EnvironmentName}-medislot-api", "Stage", "${EnvironmentName}", {"stat": "Sum", "label": "Requests"}],
+                  [".", "4XXError", ".", ".", ".", ".", {"stat": "Sum", "label": "4xx"}],
+                  [".", "5XXError", ".", ".", ".", ".", {"stat": "Sum", "label": "5xx"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway latency (p50 / p99)",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/ApiGateway", "Latency", "ApiName", "${EnvironmentName}-medislot-api", "Stage", "${EnvironmentName}", {"stat": "p50", "label": "p50"}],
+                  [".", ".", ".", ".", ".", ".", {"stat": "p99", "label": "p99"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "Lambda invocations and errors",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Invocations\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "invocations", "label": "Invocations"}],
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Errors\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "errors", "label": "Errors"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "Lambda duration (p50 / p99)",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=\"${EnvironmentName}-*\"', 'p50', 300)", "id": "duration50", "label": "p50"}],
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=\"${EnvironmentName}-*\"', 'p99', 300)", "id": "duration99", "label": "p99"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "Lambda throttles",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Throttles\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "throttles", "label": "Throttles"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB consumed capacity",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedReadCapacityUnits\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "readcapacity", "label": "Read capacity"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedWriteCapacityUnits\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "writecapacity", "label": "Write capacity"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB throttles and conditional check failures",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ReadThrottleEvents\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "readthrottles", "label": "Read throttles"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"WriteThrottleEvents\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "writethrottles", "label": "Write throttles"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConditionalCheckFailedRequests\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "conditionalfailures", "label": "Conditional failures"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 18, "width": 8, "height": 6,
+              "properties": {
+                "title": "Notification queue depth",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${EnvironmentName}-appointment-notifications", {"stat": "Maximum", "label": "Visible messages"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 18, "width": 8, "height": 6,
+              "properties": {
+                "title": "Notification queue oldest message age",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "${EnvironmentName}-appointment-notifications", {"stat": "Maximum", "label": "Oldest message age (seconds)"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 18, "width": 8, "height": 6,
+              "properties": {
+                "title": "Reschedule Step Functions and compensation",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["AWS/States", "ExecutionsStarted", "StateMachineArn", "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${EnvironmentName}-appointment-reschedule", {"label": "Started"}],
+                  [".", "ExecutionsFailed", ".", ".", {"label": "Failed"}],
+                  ["medislot", "ReschedulesCompensated", {"label": "Compensation paths"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 24, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS CPU utilization",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${RDSIdentifier}", {"stat": "Average", "label": "CPU %"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 24, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS database connections",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${RDSIdentifier}", {"stat": "Average", "label": "Connections"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 24, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS free storage",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
+                "metrics": [
+                  ["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "${RDSIdentifier}", {"stat": "Minimum", "label": "Free storage (bytes)"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 30, "width": 12, "height": 6,
+              "properties": {
+                "title": "Authentication outcomes",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["medislot", "LoginSuccess", {"label": "Login successes"}],
+                  [".", "LoginFailure", {"label": "Login failures"}],
+                  [".", "TokenValidationRejections", {"label": "Token validation rejections"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 30, "width": 12, "height": 6,
+              "properties": {
+                "title": "MediSlot business events",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["medislot", "AppointmentsBooked", {"label": "Appointments booked"}],
+                  [".", "BookingConflictRetries", {"label": "Booking conflict retries"}],
+                  [".", "ReschedulesSucceeded", {"label": "Reschedules succeeded"}],
+                  [".", "BookingsRejectedFull", {"label": "Bookings rejected full"}],
+                  [".", "ReschedulesCompensated", {"label": "Reschedules compensated"}],
+                  [".", "WaitlistPromotions", {"label": "Waitlist promotions"}],
+                  [".", "NotificationsDispatched", {"label": "Notifications dispatched"}],
+                  [".", "NotificationsFailedFinal", {"label": "Notifications failed after retries"}],
+                  [".", "OffersExpired", {"label": "Offers expired"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 36, "width": 8, "height": 6,
+              "properties": {
+                "title": "Refund amounts",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["medislot", "RefundAmountTotal", {"label": "Refund total"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 36, "width": 8, "height": 6,
+              "properties": {
+                "title": "Cancellations by refund tier",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  [{"expression": "SEARCH('{medislot,Tier} MetricName=\"CancellationsByTier\"', 'Sum', 300)", "id": "cancellationtiers", "label": "Cancellations by tier"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 36, "width": 8, "height": 6,
+              "properties": {
+                "title": "Slot utilisation and no-show rate",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Average",
+                "metrics": [
+                  ["medislot", "SlotUtilisationPercent", {"label": "Slot utilisation %"}],
+                  [".", "NoShowRate", {"label": "No-show rate %"}]
+                ]
+              }
+            }
+          ]
+        }
+
+  ApiFiveXXRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-api-5xx-rate"
+      AlarmDescription: API Gateway 5xx responses exceed 5 percent over five minutes
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 5
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+      Metrics:
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/ApiGateway
+              MetricName: Count
+              Dimensions:
+                - Name: ApiName
+                  Value: !Sub "${EnvironmentName}-medislot-api"
+                - Name: Stage
+                  Value: !Ref EnvironmentName
+            Period: 300
+            Stat: Sum
+        - Id: errors
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/ApiGateway
+              MetricName: 5XXError
+              Dimensions:
+                - Name: ApiName
+                  Value: !Sub "${EnvironmentName}-medislot-api"
+                - Name: Stage
+                  Value: !Ref EnvironmentName
+            Period: 300
+            Stat: Sum
+        - Id: errorrate
+          Label: API 5xx rate percent
+          Expression: IF(requests>0,100*errors/requests,0)
+          ReturnData: true
+
+  LambdaErrorRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-lambda-error-rate"
+      AlarmDescription: Lambda error rate exceeds 5 percent over five minutes
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0.05
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+      Metrics:
+        - Id: errors
+          Expression: !Sub >-
+            SELECT SUM(Errors) FROM SCHEMA("AWS/Lambda", FunctionName)
+            WHERE FunctionName LIKE '${EnvironmentName}-%'
+          Period: 300
+          ReturnData: false
+        - Id: invocations
+          Expression: !Sub >-
+            SELECT SUM(Invocations) FROM SCHEMA("AWS/Lambda", FunctionName)
+            WHERE FunctionName LIKE '${EnvironmentName}-%'
+          Period: 300
+          ReturnData: false
+        - Id: errorrate
+          Label: Lambda error rate
+          Expression: IF(invocations>0,errors/invocations,0)
+          ReturnData: true
+
+  ConditionalCheckFailureRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-conditional-check-failure-rate"
+      AlarmDescription: Booking conditional-check failure rate exceeds 5 percent
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 5
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+      Metrics:
+        - Id: failures
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: medislot
+              MetricName: ConditionalCheckFailures
+            Period: 300
+            Stat: Sum
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: medislot
+              MetricName: ConditionalCheckRequests
+            Period: 300
+            Stat: Sum
+        - Id: failurepercent
+          Label: Conditional check failure rate percent
+          Expression: IF(requests>0,100*failures/requests,0)
+          ReturnData: true
+
+  NotificationFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-notifications-failed-final"
+      AlarmDescription: A notification reached its final failed delivery state after five attempts
+      Namespace: medislot
+      MetricName: NotificationsFailedFinal
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  RescheduleCompensationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-reschedule-compensation"
+      AlarmDescription: A reschedule compensation path was entered
+      Namespace: medislot
+      MetricName: ReschedulesCompensated
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  RDSHighCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-medislot-rds-cpu-high"
+      AlarmDescription: RDS CPU utilization exceeds 70 percent
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref RDSIdentifier
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 70
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+Outputs:
+  AlarmTopicArn:
+    Description: SNS topic receiving CloudWatch alarm notifications
+    Value: !Ref AlarmTopic
+  OperationsDashboardName:
+    Description: CloudWatch operations dashboard name
+    Value: !Ref OperationsDashboard

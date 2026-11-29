@@ -162,17 +162,24 @@ def _send_notification(notification_id):
         raise
 
     payload = json.loads(claim["payload"])
+    message_attributes = {
+        "notification_type": {
+            "DataType": "String",
+            "StringValue": claim["event_type"],
+        }
+    }
+    patient_id = (payload.get("detail") or {}).get("patient_id")
+    if patient_id is not None:
+        message_attributes["patient_id"] = {
+            "DataType": "String",
+            "StringValue": str(patient_id),
+        }
     try:
         result = sns.publish(
             TopicArn=topic_arn,
             Subject=f"MediSlot {claim['event_type']}",
             Message=json.dumps(payload, default=str, separators=(",", ":")),
-            MessageAttributes={
-                "notification_type": {
-                    "DataType": "String",
-                    "StringValue": claim["event_type"],
-                }
-            },
+            MessageAttributes=message_attributes,
         )
     except (BotoCoreError, ClientError) as error:
         _record_failure(notification_id, claim, error)
@@ -194,7 +201,7 @@ def _send_notification(notification_id):
     )
     try:
         cloudwatch.put_metric_data(
-            Namespace="MediSlot/Patient",
+            Namespace="medislot",
             MetricData=[
                 {
                     "MetricName": "NotificationsDispatched",
@@ -241,3 +248,20 @@ def _record_failure(notification_id, claim, error):
         final,
         str(error)[:1000],
     )
+    if final:
+        try:
+            cloudwatch.put_metric_data(
+                Namespace="medislot",
+                MetricData=[
+                    {
+                        "MetricName": "NotificationsFailedFinal",
+                        "Value": 1,
+                        "Unit": "Count",
+                    }
+                ],
+            )
+        except (BotoCoreError, ClientError):
+            logger.exception(
+                "Could not publish final notification failure metric: id=%s",
+                claim.get("notification_ref"),
+            )

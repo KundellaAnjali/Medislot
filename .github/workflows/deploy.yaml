@@ -66,6 +66,10 @@ jobs:
         run: |
           cfn-lint cloudformation/patient-stack.yaml
 
+      - name: Lint Monitoring Stack
+        run: |
+          cfn-lint cloudformation/monitoring-stack.yaml
+
       - name: Lint Appointment Infrastructure
         run: |
           cfn-lint --ignore-checks E3691 W3037 -- cloudformation/data-stack.yaml cloudformation/iam-stack.yaml cloudformation/patient-stack.yaml
@@ -559,4 +563,50 @@ jobs:
             --rest-api-id "$API_ID" \
             --stage-name "$ENVIRONMENT" \
             --description "Publish MediSlot patient and booking routes" \
+            --region ${{ secrets.AWS_REGION }}
+
+  deploy-monitoring:
+    needs: deploy-patient
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Load Environment and Database Identifier
+        run: |
+          ENVIRONMENT=$(jq -r '.[] | select(.ParameterKey=="EnvironmentName") | .ParameterValue' parameters/monitoring-parameters.json)
+          ALARM_EMAIL=$(jq -r '.[] | select(.ParameterKey=="AlarmEmail") | .ParameterValue' parameters/monitoring-parameters.json)
+          RDS_IDENTIFIER=$(aws cloudformation list-exports \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "Exports[?Name=='${ENVIRONMENT}-RDSIdentifier'].Value | [0]" \
+            --output text)
+          if [ -z "$ENVIRONMENT" ] || [ "$RDS_IDENTIFIER" = "None" ] || [ -z "$RDS_IDENTIFIER" ]; then
+            echo "Could not resolve the environment or RDS identifier for monitoring deployment." >&2
+            exit 1
+          fi
+          echo "ENVIRONMENT=$ENVIRONMENT" >> "$GITHUB_ENV"
+          echo "ALARM_EMAIL=$ALARM_EMAIL" >> "$GITHUB_ENV"
+          echo "RDS_IDENTIFIER=$RDS_IDENTIFIER" >> "$GITHUB_ENV"
+
+      - name: Validate Monitoring Stack
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/monitoring-stack.yaml \
+            --region ${{ secrets.AWS_REGION }}
+
+      - name: Deploy Monitoring Stack
+        run: |
+          aws cloudformation deploy \
+            --template-file cloudformation/monitoring-stack.yaml \
+            --stack-name ${ENVIRONMENT}-medislot-monitoring-stack \
+            --parameter-overrides \
+            EnvironmentName=${ENVIRONMENT} \
+            RDSIdentifier=${RDS_IDENTIFIER} \
+            AlarmEmail="${ALARM_EMAIL}" \
+            --no-fail-on-empty-changeset \
             --region ${{ secrets.AWS_REGION }}

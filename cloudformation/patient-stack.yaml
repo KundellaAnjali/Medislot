@@ -11,6 +11,10 @@ Globals:
     Runtime: python3.12
     Timeout: 30
     MemorySize: 256
+    LoggingConfig:
+      LogFormat: JSON
+      ApplicationLogLevel: INFO
+      SystemLogLevel: INFO
 
 Resources:
   PatientProfileFunction:
@@ -24,6 +28,7 @@ Resources:
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
+          APPOINTMENT_NOTIFICATION_TOPIC_ARN: !Ref AppointmentNotificationsTopic
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -218,6 +223,8 @@ Resources:
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
+          SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
+          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -276,6 +283,8 @@ Resources:
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
+          SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
+          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -788,6 +797,14 @@ Resources:
       ParentId: !Ref PatientsResource
       PathPart: me
 
+  PatientEmailNotificationsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId:
+        Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
+      ParentId: !Ref PatientMeResource
+      PathPart: email-notifications
+
   AppointmentsResource:
     Type: AWS::ApiGateway::Resource
     Properties:
@@ -922,6 +939,34 @@ Resources:
         Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
       ResourceId: !Ref PatientMeResource
       HttpMethod: DELETE
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref PatientApiAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PatientProfileFunction.Arn}/invocations"
+
+  PatientEmailNotificationsGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId:
+        Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
+      ResourceId: !Ref PatientEmailNotificationsResource
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref PatientApiAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PatientProfileFunction.Arn}/invocations"
+
+  PatientEmailNotificationsPutMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId:
+        Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
+      ResourceId: !Ref PatientEmailNotificationsResource
+      HttpMethod: PUT
       AuthorizationType: CUSTOM
       AuthorizerId: !Ref PatientApiAuthorizer
       Integration:

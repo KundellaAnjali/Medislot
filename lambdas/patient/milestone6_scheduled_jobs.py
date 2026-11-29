@@ -92,6 +92,8 @@ def no_show_lambda_handler(event, context):
     grace_minutes = get_parameter("NO_SHOW_GRACE_MINUTES")
     connection = get_connection()
     due = []
+    outcome_count = 0
+    no_show_count = 0
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -118,6 +120,26 @@ def no_show_lambda_handler(event, context):
                 ),
             )
             due = cursor.fetchall()
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS outcome_count,
+                       COALESCE(SUM(
+                           CASE WHEN status = 'NO_SHOW' THEN 1 ELSE 0 END
+                       ), 0) AS no_show_count
+                FROM appointments
+                WHERE status IN ('COMPLETED', 'NO_SHOW')
+                  AND COALESCE(slot_start_time, appointment_datetime)
+                      >= DATE_SUB(%s, INTERVAL 30 DAY)
+                  AND COALESCE(slot_start_time, appointment_datetime) <= %s
+                """,
+                (
+                    india_now().replace(tzinfo=None),
+                    india_now().replace(tzinfo=None),
+                ),
+            )
+            outcomes = cursor.fetchone()
+            outcome_count = int(outcomes["outcome_count"])
+            no_show_count = int(outcomes["no_show_count"])
     finally:
         connection.close()
 
@@ -128,6 +150,11 @@ def no_show_lambda_handler(event, context):
         if result:
             changed.append(result)
     for appointment in changed:
+        publish_metric(
+            "RefundAmountTotal",
+            float(appointment["refund_amount"]),
+            "None",
+        )
         publish_event(
             "AppointmentNoShow",
             {
@@ -148,6 +175,13 @@ def no_show_lambda_handler(event, context):
                 "refund_reason": appointment["refund_reason"],
                 "status": "NOT_REQUIRED",
             },
+        )
+    total_outcomes = outcome_count + len(changed)
+    if total_outcomes:
+        publish_metric(
+            "NoShowRate",
+            100 * (no_show_count + len(changed)) / total_outcomes,
+            "Percent",
         )
     return {"success": True, "no_show_count": len(changed)}
 

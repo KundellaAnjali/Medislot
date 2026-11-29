@@ -57,12 +57,12 @@ def response(status_code, payload):
 def publish_metric(metric_name, value=1):
     try:
         cloudwatch.put_metric_data(
-            Namespace="MediSlot/Patient",
+            Namespace="medislot",
             MetricData=[
                 {
                     "MetricName": metric_name,
                     "Value": value,
-                    "Unit": "Count",
+                    "Unit": "Percent" if metric_name == "SlotUtilisationPercent" else "Count",
                 }
             ],
         )
@@ -199,6 +199,7 @@ def validate_slot(slot):
     ):
         raise RuntimeError("Slot record contains invalid booking values.")
     if booked_count >= capacity:
+        publish_metric("BookingsRejectedFull")
         raise BookingError(409, "This appointment slot is fully booked.")
     reservation_cutoff = now.replace(microsecond=0)
     if now.microsecond:
@@ -211,6 +212,7 @@ def reserve_slot(doctor_id, slot_start_time, slot):
         if slot is None:
             raise BookingError(404, "Appointment slot was not found.")
         _, booked_count, version, now = validate_slot(slot)
+        publish_metric("ConditionalCheckRequests")
         try:
             result = slots_table.update_item(
                 Key={
@@ -243,13 +245,28 @@ def reserve_slot(doctor_id, slot_start_time, slot):
                 },
                 ReturnValues="ALL_NEW",
             )
-            return result["Attributes"]
+            slot = result["Attributes"]
+            publish_metric(
+                "SlotUtilisationPercent",
+                100 * int(slot["booked_count"]) / int(slot["capacity"]),
+            )
+            return slot
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") != (
                 "ConditionalCheckFailedException"
             ):
                 raise
+            publish_metric("ConditionalCheckFailures")
             if retry_index == len(RETRY_DELAYS):
+                current_slot = get_slot(doctor_id, slot_start_time)
+                if current_slot and int(current_slot["booked_count"]) >= int(
+                    current_slot["capacity"]
+                ):
+                    publish_metric("BookingsRejectedFull")
+                    raise BookingError(
+                        409,
+                        "This appointment slot is fully booked.",
+                    ) from error
                 raise BookingError(
                     409,
                     "This slot changed while you were booking. Please try again.",
@@ -394,6 +411,8 @@ def lambda_handler(event, context):
             )
             return response(402, result)
         publish_metric("SuccessfulBookings")
+        if created:
+            publish_metric("AppointmentsBooked")
         logger.info(
             "Appointment booked: patient_user_id=%s doctor_id=%s "
             "appointment_id=%s payment_method=%s transaction_id=%s "

@@ -14,7 +14,7 @@ logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
 
-METRIC_NAMESPACE = "MediSlot/Auth"
+METRIC_NAMESPACE = "medislot"
 
 
 def publish_metric(metric_name, value):

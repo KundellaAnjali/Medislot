@@ -16,10 +16,27 @@ logger.setLevel(logging.INFO)
 
 ssm = boto3.client("ssm")
 dynamodb = boto3.resource("dynamodb")
+cloudwatch = boto3.client("cloudwatch")
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
 
 parameter_cache = {}
+
+
+def publish_auth_metric(metric_name):
+    try:
+        cloudwatch.put_metric_data(
+            Namespace="medislot",
+            MetricData=[
+                {
+                    "MetricName": metric_name,
+                    "Value": 1,
+                    "Unit": "Count",
+                }
+            ],
+        )
+    except Exception:
+        logger.exception("Could not publish authentication metric: name=%s", metric_name)
 
 
 def get_parameter(name, decrypt=False):
@@ -130,6 +147,7 @@ def lambda_handler(event, context):
         )
 
     except ExpiredSignatureError:
+        publish_auth_metric("TokenValidationRejections")
 
         logger.error(
             json.dumps(
@@ -141,6 +159,7 @@ def lambda_handler(event, context):
         raise Exception("Unauthorized")
 
     except InvalidTokenError:
+        publish_auth_metric("TokenValidationRejections")
 
         logger.error(
             json.dumps(
@@ -157,6 +176,7 @@ def lambda_handler(event, context):
         )
 
     except Exception as exception:
+        publish_auth_metric("TokenValidationRejections")
 
         logger.error(
             json.dumps(

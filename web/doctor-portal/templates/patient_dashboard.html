@@ -367,6 +367,40 @@
         {% endif %}
       </form>
         </section>
+        <section class="dashboard-panel patient-profile" aria-labelledby="patient-email-notifications-title">
+          <div class="patient-profile-heading">
+            <div>
+              <p class="eyebrow">Appointment updates</p>
+              <h2 id="patient-email-notifications-title">Email notifications</h2>
+            </div>
+            {% if email_notification_preferences and email_notification_preferences.get('enabled') %}
+              <span class="status-pill"><span></span>Enabled</span>
+            {% elif email_notification_preferences and email_notification_preferences.get('status') == 'PENDING_CONFIRMATION' %}
+              <span class="status-pill pending"><span></span>Confirmation pending</span>
+            {% elif email_notification_preferences and email_notification_preferences.get('status') == 'UNAVAILABLE' %}
+              <span class="status-pill pending"><span></span>Unavailable</span>
+            {% else %}
+              <span class="status-pill pending"><span></span>Disabled</span>
+            {% endif %}
+          </div>
+          <p>
+            Appointment notifications will be sent only to your account email:
+            <strong>{{ email_notification_preferences.get('email') if email_notification_preferences else (profile.get('email') if profile else '') }}</strong>.
+            Confirm the SNS email before delivery starts.
+          </p>
+          {% if email_notification_preferences and email_notification_preferences.get('status') == 'UNAVAILABLE' %}
+            <p class="notice error" role="alert">Email notification settings are temporarily unavailable.</p>
+          {% elif email_notification_preferences and email_notification_preferences.get('status') == 'PENDING_CONFIRMATION' %}
+            <p class="notice" role="status">Open the SNS subscription confirmation email and confirm it. Only notifications for your patient account will be delivered.</p>
+          {% else %}
+            <form method="post" action="{{ url_for('update_patient_email_notifications') }}">
+              <input type="hidden" name="enabled" value="{{ 'false' if email_notification_preferences and email_notification_preferences.get('enabled') else 'true' }}">
+              <button class="button {{ 'secondary' if email_notification_preferences and email_notification_preferences.get('enabled') else 'primary' }}" type="submit">
+                {{ 'Turn off email notifications' if email_notification_preferences and email_notification_preferences.get('enabled') else 'Enable email notifications' }}
+              </button>
+            </form>
+          {% endif %}
+        </section>
       </section>
     </div>
     <dialog class="schedule-dialog cancel-confirm-dialog" id="patient-cancel-dialog" aria-labelledby="patient-cancel-title">

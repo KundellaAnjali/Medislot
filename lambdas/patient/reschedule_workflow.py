@@ -449,6 +449,7 @@ def release_original(event, context):
 
 def compensate(event, context):
     claim = event.get("claim") or event["claimState"]["claim"]
+    workflow_error = event.get("error")
     connection = get_connection()
     current_matches_target = False
     try:
@@ -513,10 +514,22 @@ def compensate(event, context):
         only_if_reserved=not (current_matches_target or current_matches_original),
     )
     publish_metric("ReschedulesCompensated")
-    return {
+    result = {
         "compensated": True,
         "appointment_restored": current_matches_target,
+        "appointment_is_at_target": current_matches_target,
+        "appointment_is_at_original": current_matches_original,
+        "reschedule_succeeded": False,
     }
+    if workflow_error:
+        logger.error(
+            "Reschedule failed and compensation completed: "
+            "appointment_id=%s error=%s",
+            claim["appointment_id"],
+            workflow_error,
+        )
+        result["workflow_error"] = workflow_error
+    return result
 
 
 def release_slot(claim, *, slot_id, start_time, marker_kind):

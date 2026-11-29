@@ -71,6 +71,22 @@ class AppointmentCancellationService:
         for cancellation in cancelled_appointments:
             try:
                 booked_count = release_cancelled_seat(cancellation)
+                try:
+                    cloudwatch.put_metric_data(
+                        Namespace="medislot",
+                        MetricData=[
+                            {
+                                "MetricName": "RefundAmountTotal",
+                                "Value": float(cancellation["refund_amount"]),
+                                "Unit": "None",
+                            }
+                        ],
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not publish refund metric appointment_id=%s",
+                        cancellation.get("appointment_id"),
+                    )
                 cancellation_event = {
                     key: value
                     for key, value in cancellation.items()
@@ -109,7 +125,7 @@ class AppointmentCancellationService:
         for tier_count in result.pop("tier_counts", []):
             try:
                 cloudwatch.put_metric_data(
-                    Namespace="MediSlot/Patient",
+                    Namespace="medislot",
                     MetricData=[
                         {
                             "MetricName": "CancellationsByTier",
@@ -138,6 +154,22 @@ class AppointmentCancellationService:
                 refund_service=self.refund_service,
                 now=datetime.now(INDIA_TIMEZONE),
             )
+            try:
+                cloudwatch.put_metric_data(
+                    Namespace="medislot",
+                    MetricData=[
+                        {
+                            "MetricName": "RefundAmountTotal",
+                            "Value": float(result["refund_amount"]),
+                            "Unit": "None",
+                        }
+                    ],
+                )
+            except (BotoCoreError, ClientError):
+                logger.exception(
+                    "Could not publish no-show refund metric appointment_id=%s",
+                    result.get("appointment_id"),
+                )
             publish_outcome_events(result)
             return result
         except RefundServiceError as error:
@@ -258,6 +290,20 @@ def release_cancelled_seat(cancellation):
         raise CancellationError(
             503, "The cancelled appointment slot could not be located."
         )
+    utilization = 100 * int(slot["booked_count"]) / int(slot["capacity"])
+    try:
+        cloudwatch.put_metric_data(
+            Namespace="medislot",
+            MetricData=[
+                {
+                    "MetricName": "SlotUtilisationPercent",
+                    "Value": utilization,
+                    "Unit": "Percent",
+                }
+            ],
+        )
+    except Exception:
+        logger.exception("Could not publish slot utilization metric")
     return int(slot["booked_count"])
 
 

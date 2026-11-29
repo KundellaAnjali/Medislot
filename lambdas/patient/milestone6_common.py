@@ -76,11 +76,20 @@ def get_parameter(parameter_name, *, integer=True):
     return int(value) if integer else value
 
 
-def publish_metric(name, value=1):
-    cloudwatch.put_metric_data(
-        Namespace="MediSlot/Patient",
-        MetricData=[{"MetricName": name, "Value": value, "Unit": "Count"}],
-    )
+def publish_metric(name, value=1, unit="Count", dimensions=None):
+    metric = {"MetricName": name, "Value": value, "Unit": unit}
+    if dimensions:
+        metric["Dimensions"] = [
+            {"Name": dimension, "Value": dimension_value}
+            for dimension, dimension_value in dimensions.items()
+        ]
+    try:
+        cloudwatch.put_metric_data(
+            Namespace="medislot",
+            MetricData=[metric],
+        )
+    except Exception:
+        logger.exception("Could not publish business metric: name=%s", name)
 
 
 def publish_event(detail_type, detail):

@@ -6,13 +6,16 @@ from datetime import date
 
 import boto3
 import pymysql
+from botocore.exceptions import BotoCoreError, ClientError
 
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
+APPOINTMENT_NOTIFICATION_TOPIC_ARN = os.environ["APPOINTMENT_NOTIFICATION_TOPIC_ARN"]
 ssm = boto3.client("ssm")
+sns = boto3.client("sns")
 parameter_cache = {}
 
 PROFILE_FIELDS = {
@@ -175,6 +178,172 @@ def calculate_profile_filled(profile):
     return all(profile.get(field) for field in REQUIRED_PROFILE_FIELDS)
 
 
+def patient_email_subscription(user_id):
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT p.patient_id, u.email
+                FROM patients p
+                JOIN users u ON u.user_id = p.user_id
+                WHERE p.user_id = %s AND u.role = 'PATIENT'
+                """,
+                (user_id,),
+            )
+            patient = cursor.fetchone()
+            return patient
+    finally:
+        connection.close()
+
+
+def subscriptions_for_email(email):
+    paginator = sns.get_paginator("list_subscriptions_by_topic")
+    subscriptions = []
+    for page in paginator.paginate(TopicArn=APPOINTMENT_NOTIFICATION_TOPIC_ARN):
+        subscriptions.extend(
+            subscription
+            for subscription in page.get("Subscriptions", [])
+            if subscription.get("Protocol") == "email"
+            and subscription.get("Endpoint", "").casefold() == email.casefold()
+        )
+    return subscriptions
+
+
+def email_notification_preferences(user_id, method, event):
+    patient = patient_email_subscription(user_id)
+    if not patient:
+        return response(404, {"message": "Patient profile was not found."})
+
+    patient_id = str(patient["patient_id"])
+    email = patient["email"]
+    subscriptions = subscriptions_for_email(email)
+
+    if method == "GET":
+        if not subscriptions:
+            return response(
+                200,
+                {
+                    "enabled": False,
+                    "status": "DISABLED",
+                    "email": email,
+                },
+            )
+        subscription = subscriptions[0]
+        subscription_arn = subscription.get("SubscriptionArn")
+        if subscription_arn == "PendingConfirmation":
+            return response(
+                200,
+                {
+                    "enabled": False,
+                    "status": "PENDING_CONFIRMATION",
+                    "email": email,
+                },
+            )
+        attributes = sns.get_subscription_attributes(
+            SubscriptionArn=subscription_arn
+        ).get("Attributes", {})
+        try:
+            filter_policy = json.loads(attributes.get("FilterPolicy", "{}"))
+        except json.JSONDecodeError:
+            logger.exception(
+                "Invalid SNS email subscription filter: patient_id=%s",
+                patient_id,
+            )
+            return response(
+                502,
+                {"message": "Could not verify the email notification subscription."},
+            )
+        enabled = patient_id in filter_policy.get("patient_id", [])
+        return response(
+            200,
+            {
+                "enabled": enabled,
+                "status": "ENABLED" if enabled else "DISABLED",
+                "email": email,
+            },
+        )
+
+    try:
+        body = parse_body(event)
+    except ValidationError as error:
+        return response(400, {"message": str(error)})
+    if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+        return response(
+            400,
+            {"message": "Request must contain only a boolean enabled value."},
+        )
+
+    if body["enabled"]:
+        if not subscriptions:
+            subscription = sns.subscribe(
+                TopicArn=APPOINTMENT_NOTIFICATION_TOPIC_ARN,
+                Protocol="email",
+                Endpoint=email,
+                Attributes={
+                    "FilterPolicy": json.dumps({"patient_id": [patient_id]})
+                },
+                ReturnSubscriptionArn=True,
+            )
+            subscription_arn = subscription["SubscriptionArn"]
+        else:
+            subscription_arn = subscriptions[0].get("SubscriptionArn")
+            if subscription_arn != "PendingConfirmation":
+                sns.set_subscription_attributes(
+                    SubscriptionArn=subscription_arn,
+                    AttributeName="FilterPolicy",
+                    AttributeValue=json.dumps({"patient_id": [patient_id]}),
+                )
+        status = (
+            "PENDING_CONFIRMATION"
+            if subscription_arn == "PendingConfirmation"
+            else "ENABLED"
+        )
+        logger.info(
+            "Patient email notifications enabled: patient_id=%s status=%s",
+            patient_id,
+            status,
+        )
+        return response(
+            200,
+            {
+                "enabled": status == "ENABLED",
+                "status": status,
+                "email": email,
+            },
+        )
+
+    for subscription in subscriptions:
+        subscription_arn = subscription.get("SubscriptionArn")
+        if subscription_arn:
+            if subscription_arn == "PendingConfirmation":
+                return response(
+                    409,
+                    {
+                        "message": (
+                            "Confirm the email subscription before disabling it."
+                        )
+                    },
+                )
+            attributes = sns.get_subscription_attributes(
+                SubscriptionArn=subscription_arn
+            ).get("Attributes", {})
+            try:
+                filter_policy = json.loads(attributes.get("FilterPolicy", "{}"))
+            except json.JSONDecodeError as error:
+                raise RuntimeError(
+                    "The email subscription has an invalid filter policy."
+                ) from error
+            if patient_id not in filter_policy.get("patient_id", []):
+                continue
+            sns.unsubscribe(SubscriptionArn=subscription_arn)
+    logger.info("Patient email notifications disabled: patient_id=%s", patient_id)
+    return response(
+        200,
+        {"enabled": False, "status": "DISABLED", "email": email},
+    )
+
+
 def lambda_handler(event, context):
     authorizer = event.get("requestContext", {}).get("authorizer", {})
     user_id = authorizer.get("userId")
@@ -197,6 +366,39 @@ def lambda_handler(event, context):
 
     method = event.get("httpMethod", "").upper()
     path = event.get("path", "").rstrip("/")
+    if (
+        path == "/patients/me/email-notifications"
+        and method in {"GET", "PUT"}
+    ):
+        try:
+            return email_notification_preferences(user_id, method, event)
+        except (BotoCoreError, ClientError):
+            logger.exception(
+                "Could not update patient email notifications: user_id=%s",
+                user_id,
+            )
+            return response(
+                502,
+                {"message": "Could not update email notification preferences."},
+            )
+        except pymysql.MySQLError:
+            logger.exception(
+                "Could not load patient email notification contact: user_id=%s",
+                user_id,
+            )
+            return response(
+                500,
+                {"message": "Could not load email notification preferences."},
+            )
+        except RuntimeError:
+            logger.exception(
+                "Invalid patient SNS email subscription: user_id=%s",
+                user_id,
+            )
+            return response(
+                502,
+                {"message": "Could not verify the email notification subscription."},
+            )
     if path == "/patients/me" and method in {"GET", "PUT", "DELETE"}:
         operation = method.lower()
     elif path != "/patients/me":
