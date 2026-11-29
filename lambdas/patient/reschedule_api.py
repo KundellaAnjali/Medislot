@@ -6,17 +6,21 @@ import uuid
 from datetime import datetime
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
 try:
-    from .milestone6_common import patient_actor, response
+    from .milestone6_common import get_parameter, patient_actor, response
 except ImportError:
-    from milestone6_common import patient_actor, response
+    from milestone6_common import get_parameter, patient_actor, response
 
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 stepfunctions = boto3.client("stepfunctions")
+dynamodb = boto3.resource("dynamodb")
 STATE_MACHINE_ARN = os.environ["RESCHEDULE_STATE_MACHINE_ARN"]
+IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
+idempotency_table = dynamodb.Table(IDEMPOTENCY_TABLE_NAME)
 IST_SLOT_TIME_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
 )
@@ -54,6 +58,31 @@ def lambda_handler(event, context):
         return response(
             400,
             {"message": "slot_start_time must be a valid IST ISO-8601 timestamp."},
+        )
+    try:
+        maximum_attempts = get_parameter("RESCHEDULE_MAX_ATTEMPTS")
+        reschedule_attempts = idempotency_table.get_item(
+            Key={"idempotency_key": f"reschedule-attempts:{raw_id}"},
+            ConsistentRead=True,
+        ).get("Item", {}).get("attempts", 0)
+    except (BotoCoreError, ClientError, RuntimeError, ValueError):
+        logger.exception(
+            "Could not check reschedule limit: appointment_id=%s", raw_id
+        )
+        return response(
+            503,
+            {"message": "Could not verify the reschedule limit. Please try again."},
+        )
+    if int(reschedule_attempts) >= maximum_attempts:
+        return response(
+            409,
+            {
+                "message": (
+                    "You have reached the limit of "
+                    f"{maximum_attempts} reschedule attempts for this appointment. "
+                    "You cannot reschedule it again."
+                )
+            },
         )
     try:
         execution = stepfunctions.start_execution(

@@ -19,7 +19,13 @@
       <h1>Choose a time that works for you.</h1>
     </section>
     {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for category, message in messages %}<p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}" data-auto-dismiss>{{ message }}</p>{% endfor %}
+      {% for category, message in messages %}
+        {% if category == 'popup' %}
+          <script>alert({{ message|tojson }});</script>
+        {% else %}
+          <p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}" data-auto-dismiss>{{ message }}</p>
+        {% endif %}
+      {% endfor %}
     {% endwith %}
 
     <section class="patient-availability">

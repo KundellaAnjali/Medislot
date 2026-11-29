@@ -185,6 +185,7 @@ Resources:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           RESCHEDULE_STATE_MACHINE_ARN: !GetAtt AppointmentRescheduleStateMachine.Arn
+          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -676,9 +677,17 @@ Resources:
         Fn::ImportValue: !Sub "${EnvironmentName}-AppointmentNotificationRoleArn"
       Environment:
         Variables:
+          ENVIRONMENT_NAME: !Ref EnvironmentName
           NOTIFICATIONS_TABLE_NAME: !Sub "${EnvironmentName}-notifications"
           NOTIFICATION_TOPIC_ARN: !Ref AppointmentNotificationsTopic
+          SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
           MAX_NOTIFICATION_ATTEMPTS: "5"
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
+        SubnetIds:
+          - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetAId"
+          - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetBId"
       Events:
         AppointmentNotificationMessages:
           Type: SQS

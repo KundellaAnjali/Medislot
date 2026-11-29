@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "11a83919-2a56-45b0-96a1-6ba171e1249b",
     "name": "MediSlot API",
-    "description": "Postman collection for the HTTP endpoints defined in the MediSlot CloudFormation stacks. Set baseUrl to the deployed API Gateway URL, without a trailing slash. Authentication requests save the returned access and refresh tokens as collection variables.",
+    "description": "Postman collection for the HTTP endpoints defined in the MediSlot CloudFormation stacks. Set baseUrl to the deployed API Gateway URL, without a trailing slash. Log in using the appropriate patient or doctor account before running protected requests; the login request saves its access token as a collection variable. Replace sample IDs and slot values with values returned by your deployed API.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -32,12 +32,57 @@
       "type": "string"
     },
     {
+      "key": "patientEmail",
+      "value": "patient@example.com",
+      "type": "string"
+    },
+    {
+      "key": "doctorEmail",
+      "value": "doctor@example.com",
+      "type": "string"
+    },
+    {
+      "key": "samplePassword",
+      "value": "ReplaceWithPass123",
+      "type": "string"
+    },
+    {
       "key": "doctorId",
       "value": "1",
       "type": "string"
     },
     {
+      "key": "slotId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "waitlistSlotId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "waitlistSlotStartTime",
+      "value": "2026-12-15T09:00:00+05:30",
+      "type": "string"
+    },
+    {
+      "key": "newSlotStartTime",
+      "value": "2026-12-15T10:00:00+05:30",
+      "type": "string"
+    },
+    {
       "key": "appointmentId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "waitlistId",
+      "value": "REPLACE_WITH_WAITLIST_ID",
+      "type": "string"
+    },
+    {
+      "key": "waitlistOfferId",
       "value": "1",
       "type": "string"
     },
@@ -68,35 +113,35 @@
     },
     {
       "key": "slotStartTime",
-      "value": "2027-01-15T09:00:00Z",
+      "value": "2026-12-15T09:00:00+05:30",
       "type": "string"
     },
     {
       "key": "startDate",
-      "value": "2027-01-15",
+      "value": "2026-12-15",
       "type": "string"
     },
     {
       "key": "endDate",
-      "value": "2027-01-15",
+      "value": "2026-12-15",
       "type": "string"
     },
     {
       "key": "date",
-      "value": "2027-01-15",
+      "value": "2026-12-15",
       "type": "string"
     }
   ],
   "item": [
     {
       "name": "Auth",
-      "description": "Registration and token/session operations. Update sample credentials before sending.",
+      "description": "Registration and token/session operations. Update sample credentials before sending. Log in as the user role required by the API you want to call; login replaces the collection accessToken.",
       "auth": {
         "type": "noauth"
       },
       "item": [
         {
-          "name": "Register",
+          "name": "Register patient",
           "request": {
             "method": "POST",
             "header": [
@@ -107,7 +152,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"patient@example.com\",\n  \"password\": \"ReplaceWithPass123\",\n  \"role\": \"PATIENT\",\n  \"first_name\": \"Pat\",\n  \"last_name\": \"Example\"\n}",
+              "raw": "{\n  \"email\": \"{{patientEmail}}\",\n  \"password\": \"{{samplePassword}}\",\n  \"role\": \"PATIENT\",\n  \"first_name\": \"Pat\",\n  \"last_name\": \"Example\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -120,7 +165,31 @@
           "response": []
         },
         {
-          "name": "Login",
+          "name": "Register doctor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{doctorEmail}}\",\n  \"password\": \"{{samplePassword}}\",\n  \"role\": \"DOCTOR\",\n  \"first_name\": \"Meera\",\n  \"last_name\": \"Rao\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/register",
+            "description": "Use a unique email address. Complete the doctor profile and upload a profile photo before configuring availability; registration alone does not verify the doctor."
+          },
+          "response": []
+        },
+        {
+          "name": "Login as patient",
           "event": [
             {
               "listen": "test",
@@ -146,7 +215,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"patient@example.com\",\n  \"password\": \"ReplaceWithPass123\"\n}",
+              "raw": "{\n  \"email\": \"{{patientEmail}}\",\n  \"password\": \"{{samplePassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -154,6 +223,45 @@
               }
             },
             "url": "{{baseUrl}}/auth/login"
+          },
+          "response": []
+        },
+        {
+          "name": "Login as doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access_token) pm.collectionVariables.set('accessToken', data.access_token);",
+                  "  if (data.refresh_token) pm.collectionVariables.set('refreshToken', data.refresh_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{doctorEmail}}\",\n  \"password\": \"{{samplePassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "Use this after registering the doctor. This replaces accessToken; run it before calling doctor-only or doctor self-service requests."
           },
           "response": []
         },
@@ -221,7 +329,7 @@
     },
     {
       "name": "Patient",
-      "description": "Patient profile, doctor discovery, availability, bookings, and refunds. Authenticate as a PATIENT.",
+      "description": "Patient profile, doctor discovery, availability, bookings, rescheduling, waitlists, email notification preferences, and refunds. Log in as a PATIENT before protected requests; use a DOCTOR token for the doctor-only completion and no-show actions.",
       "item": [
         {
           "name": "Get my profile",
@@ -264,6 +372,62 @@
           "response": []
         },
         {
+          "name": "Get email notification preference",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/patients/me/email-notifications",
+            "description": "Requires a PATIENT token. Status can be DISABLED, PENDING_CONFIRMATION, or ENABLED."
+          },
+          "response": []
+        },
+        {
+          "name": "Enable email notifications",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/patients/me/email-notifications",
+            "description": "SNS sends a confirmation email to the patient's account email. Notifications start only after that email subscription is confirmed."
+          },
+          "response": []
+        },
+        {
+          "name": "Disable email notifications",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/patients/me/email-notifications"
+          },
+          "response": []
+        },
+        {
           "name": "Search doctors",
           "request": {
             "method": "GET",
@@ -285,15 +449,54 @@
         },
         {
           "name": "Get doctor availability",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  const slots = Array.isArray(data.slots) ? data.slots : [];",
+                  "  const bookable = slots.filter(slot => Number(slot.available_seats) > 0);",
+                  "  const fullSlot = slots.find(slot => slot.is_full === true);",
+                  "  if (bookable[0]) {",
+                  "    pm.collectionVariables.set('slotId', String(bookable[0].slot_id));",
+                  "    pm.collectionVariables.set('slotStartTime', bookable[0].start_time);",
+                  "  }",
+                  "  if (bookable[1]) pm.collectionVariables.set('newSlotStartTime', bookable[1].start_time);",
+                  "  if (fullSlot) {",
+                  "    pm.collectionVariables.set('waitlistSlotId', String(fullSlot.slot_id));",
+                  "    pm.collectionVariables.set('waitlistSlotStartTime', fullSlot.start_time);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/doctors/{{doctorId}}/availability?start_date={{startDate}}&end_date={{endDate}}",
-            "description": "This patient endpoint requires a PATIENT access token. Both date parameters must use YYYY-MM-DD format; end_date must be on or after start_date. Run Get my schedule for a day first to copy its doctor ID and date into these collection variables, then log in as a patient before sending this request."
+            "description": "Requires a PATIENT token. Both date parameters must use YYYY-MM-DD format; end_date must be on or after start_date. Run Get my schedule for a day first to set doctorId and the date range. On success, the test script selects the first bookable slot for booking, a second bookable slot for rescheduling, and a full slot for waitlist testing when available."
           },
           "response": []
         },
         {
           "name": "Book appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.appointment_id) pm.collectionVariables.set('appointmentId', String(data.appointment_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -317,7 +520,7 @@
               }
             },
             "url": "{{baseUrl}}/appointments/book",
-            "description": "Use a future UTC ISO-8601 slot_start_time returned by Get doctor availability. payment_method may be CREDIT_CARD, DEBIT_CARD, UPI, NET_BANKING, WALLET, or CASH. This is a test-only payment simulation; no money moves."
+            "description": "Use a future slot's exact start_time returned by Get doctor availability (an ISO-8601 IST timestamp with +05:30 offset). payment_method may be CREDIT_CARD, DEBIT_CARD, UPI, NET_BANKING, WALLET, or CASH. This is a test-only payment simulation; no money moves."
           },
           "response": []
         },
@@ -354,8 +557,8 @@
           "name": "List my appointments",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/appointments?limit=50&offset=0",
-            "description": "limit is 1-100 and offset is 0-100000."
+            "url": "{{baseUrl}}/appointments?limit=50&offset=0&appointment_status=all",
+            "description": "limit is 1-100 and offset is 0-100000. Optional appointment_status values: all, booked, cancelled, completed, no_show. appointment_date (YYYY-MM-DD) is accepted for doctor queries."
           },
           "response": []
         },
@@ -364,6 +567,30 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/appointments/{{appointmentId}}"
+          },
+          "response": []
+        },
+        {
+          "name": "Reschedule appointment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slot_start_time\": \"{{newSlotStartTime}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/appointments/{{appointmentId}}",
+            "description": "Requires a PATIENT token. Use an available future slot's exact start_time from Get doctor availability (IST ISO-8601 with +05:30). The workflow responds with PROCESSING; check Get appointment again after it completes. Current limit is two attempts per appointment."
           },
           "response": []
         },
@@ -381,7 +608,120 @@
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/appointments/{{appointmentId}}/no-show",
-            "description": "Only the assigned doctor can mark a confirmed appointment as NO_SHOW, and only after its scheduled start. The action records a 0% refund and 100% deduction."
+            "description": "Requires a DOCTOR token. Only the assigned doctor can mark a confirmed appointment as NO_SHOW, and only after its scheduled start. The action records a 0% refund and 100% deduction."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark appointment as completed (doctor)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/appointments/{{appointmentId}}/complete",
+            "description": "Requires a DOCTOR token. Only the assigned doctor can complete an appointment after its scheduled time."
+          },
+          "response": []
+        },
+        {
+          "name": "List my waitlists",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/waitlists",
+            "description": "Requires a PATIENT token. Returns the patient's active waitlist entries."
+          },
+          "response": []
+        },
+        {
+          "name": "Join a full-slot waitlist",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.waitlist_id) pm.collectionVariables.set('waitlistId', String(data.waitlist_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"doctor_id\": {{doctorId}},\n  \"slot_id\": {{waitlistSlotId}},\n  \"slot_start_time\": \"{{waitlistSlotStartTime}}\",\n  \"consultation_type_id\": {{consultationTypeId}},\n  \"payment_method\": \"UPI\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/waitlists",
+            "description": "Requires a PATIENT token. Join only a future, active, full slot. Copy slot_id and start_time from Get doctor availability for a slot whose is_full is true; slot_start_time must include +05:30. consultation_type_id and payment_method are optional (default payment method is UPI)."
+          },
+          "response": []
+        },
+        {
+          "name": "Leave a waitlist",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/waitlists/{{waitlistId}}",
+            "description": "Requires a PATIENT token. Use a waitlist_id from Join a full-slot waitlist or List my waitlists. An entry with an active offer cannot be removed."
+          },
+          "response": []
+        },
+        {
+          "name": "List my waitlist offers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  const offer = (data.offers || []).find(item => item && item.status === 'ACTIVE');",
+                  "  if (offer && offer.offer_id) pm.collectionVariables.set('waitlistOfferId', String(offer.offer_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/waitlist-offers",
+            "description": "Requires a PATIENT token. If an active offer is returned, the test script saves its offer_id as waitlistOfferId."
+          },
+          "response": []
+        },
+        {
+          "name": "Accept waitlist offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/waitlist-offers/{{waitlistOfferId}}/accept",
+            "description": "Requires a PATIENT token and an active, unexpired offer belonging to the patient. Run List my waitlist offers first to set waitlistOfferId. Accepting creates the appointment and simulated payment."
           },
           "response": []
         },
@@ -398,7 +738,7 @@
     },
     {
       "name": "Doctor",
-      "description": "Doctor self-service profile, consultation types, availability, blackouts, and schedule. Authenticate as a DOCTOR. Availability/blackout/consultation mutations may require a completed and verified profile.",
+      "description": "Doctor self-service profile, consultation types, availability, blackouts, and schedule. Log in as a DOCTOR before requests. Availability/blackout/consultation mutations may require a completed and verified profile.",
       "item": [
         {
           "name": "Get my profile",
@@ -529,6 +869,20 @@
         },
         {
           "name": "Create consultation type",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.consultation_type_id) pm.collectionVariables.set('consultationTypeId', String(data.consultation_type_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -625,6 +979,20 @@
         },
         {
           "name": "Add blackout dates",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.blackout_id) pm.collectionVariables.set('blackoutId', String(data.blackout_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [

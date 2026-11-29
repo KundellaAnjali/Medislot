@@ -59,11 +59,13 @@ def format_email_message(payload):
     fields = (
         ("Appointment ID", "appointment_id"),
         ("Doctor", "doctor_name"),
+        ("Specialization", "specialization"),
         ("Consultation", "consultation_type"),
         ("Fee", "fee"),
         ("Duration", "duration_minutes"),
         ("Date and time", "slot_start_time"),
         ("Hospital", "hospital"),
+        ("Hospital address", "hospital_address"),
         ("City", "city"),
         ("Status", "status"),
         ("Payment method", "payment_method"),
@@ -124,6 +126,147 @@ def format_currency(value):
         return str(value)
 
 
+def enrich_notification_detail(detail):
+    enriched = {
+        key: value
+        for key, value in detail.items()
+        if not key.startswith("_") and key != "patient_email"
+    }
+    appointment_id = enriched.get("appointment_id")
+    doctor_id = enriched.get("doctor_id")
+    if not appointment_id and not doctor_id:
+        return enriched
+
+    try:
+        consultation_type_id = enriched.get("consultation_type_id")
+        if not appointment_id and not consultation_type_id:
+            slot_start_time = enriched.get("slot_start_time")
+            if doctor_id and slot_start_time:
+                try:
+                    slot = dynamodb.Table(os.environ["SLOTS_TABLE_NAME"]).get_item(
+                        Key={
+                            "doctor_id": int(doctor_id),
+                            "slot_start_time": str(slot_start_time),
+                        },
+                        ConsistentRead=True,
+                    ).get("Item")
+                    if slot:
+                        consultation_type_id = slot.get("consultation_type_id")
+                except Exception:
+                    logger.exception(
+                        "Could not load slot consultation type for notification: "
+                        "doctor_id=%s slot_start_time=%s",
+                        doctor_id,
+                        slot_start_time,
+                    )
+
+        from appointment_repository import get_connection
+
+        connection = get_connection()
+        try:
+            with connection.cursor() as cursor:
+                if appointment_id:
+                    cursor.execute(
+                        """
+                        SELECT a.appointment_id,
+                               TRIM(CONCAT_WS(' ', d.first_name, d.last_name))
+                                   AS doctor_name,
+                               h.hospital_name AS hospital,
+                               h.address AS hospital_address,
+                               h.city,
+                               ct.consultation_name AS consultation_type,
+                               COALESCE(p.amount, dct.fee) AS fee,
+                               ct.duration_minutes,
+                               COALESCE(a.slot_start_time, a.appointment_datetime)
+                                   AS slot_start_time,
+                               a.status,
+                               p.payment_method,
+                               p.status AS payment_status,
+                               (
+                                   SELECT GROUP_CONCAT(
+                                       DISTINCT s.specialization_name
+                                       ORDER BY s.specialization_name
+                                       SEPARATOR ', '
+                                   )
+                                   FROM doctor_specializations ds
+                                   JOIN specializations s
+                                     ON s.specialization_id = ds.specialization_id
+                                   WHERE ds.doctor_id = d.doctor_id
+                               ) AS specialization
+                        FROM appointments a
+                        JOIN doctors d ON d.doctor_id = a.doctor_id
+                        LEFT JOIN hospitals h ON h.hospital_id = d.hospital_id
+                        LEFT JOIN consultation_types ct
+                          ON ct.consultation_type_id = a.consultation_type_id
+                        LEFT JOIN doctor_consulting_types dct
+                          ON dct.doctor_id = a.doctor_id
+                         AND dct.consultation_type_id = a.consultation_type_id
+                        LEFT JOIN payments p ON p.appointment_id = a.appointment_id
+                        WHERE a.appointment_id = %s
+                        """,
+                        (appointment_id,),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        SELECT TRIM(CONCAT_WS(' ', d.first_name, d.last_name))
+                                   AS doctor_name,
+                               h.hospital_name AS hospital,
+                               h.address AS hospital_address,
+                               h.city,
+                               ct.consultation_name AS consultation_type,
+                               dct.fee,
+                               ct.duration_minutes,
+                               (
+                                   SELECT GROUP_CONCAT(
+                                       DISTINCT s.specialization_name
+                                       ORDER BY s.specialization_name
+                                       SEPARATOR ', '
+                                   )
+                                   FROM doctor_specializations ds
+                                   JOIN specializations s
+                                     ON s.specialization_id = ds.specialization_id
+                                   WHERE ds.doctor_id = d.doctor_id
+                               ) AS specialization
+                        FROM doctors d
+                        LEFT JOIN hospitals h ON h.hospital_id = d.hospital_id
+                        LEFT JOIN doctor_consulting_types dct
+                          ON dct.doctor_id = d.doctor_id
+                         AND dct.consultation_type_id = %s
+                        LEFT JOIN consultation_types ct
+                          ON ct.consultation_type_id = dct.consultation_type_id
+                        WHERE d.doctor_id = %s
+                        LIMIT 1
+                        """,
+                        (consultation_type_id, doctor_id),
+                    )
+                appointment_details = cursor.fetchone()
+        finally:
+            connection.close()
+    except Exception:
+        logger.exception(
+            "Could not enrich notification details; dispatch will continue: "
+            "appointment_id=%s doctor_id=%s",
+            appointment_id,
+            doctor_id,
+        )
+        return enriched
+
+    if not appointment_details:
+        logger.warning(
+            "Could not find appointment details for notification: "
+            "appointment_id=%s doctor_id=%s",
+            appointment_id,
+            doctor_id,
+        )
+        return enriched
+
+    for key, value in appointment_details.items():
+        if value is not None and enriched.get(key) in (None, ""):
+            enriched[key] = value
+    return enriched
+
+
 def lambda_handler(event, context):
     dispatched = 0
     for record in event.get("Records", []):
@@ -149,6 +292,7 @@ def lambda_handler(event, context):
 
 def dispatch_one(notification_ref, detail_type, detail, envelope):
     now = int(time.time())
+    detail = enrich_notification_detail(detail)
     message = {
         "notification_id": notification_ref,
         "notification_type": detail_type,
