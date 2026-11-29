@@ -68,7 +68,7 @@ jobs:
 
       - name: Lint Monitoring Stack
         run: |
-          cfn-lint --ignore-checks E1019 cloudformation/monitoring-stack.yaml
+          cfn-lint -i E1019 -- cloudformation/monitoring-stack.yaml
 
       - name: Lint Appointment Infrastructure
         run: |
