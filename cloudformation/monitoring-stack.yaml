@@ -423,7 +423,7 @@ Resources:
                           - FunctionSuffix:
                               Fn::FindInMap:
                                 - LambdaFunctionNames
-                                - '${FunctionToken}'
+                                - Fn::Sub: '${FunctionToken}'
                                 - Suffix
                 Period: 300
                 Stat: Sum
@@ -441,7 +441,7 @@ Resources:
                           - FunctionSuffix:
                               Fn::FindInMap:
                                 - LambdaFunctionNames
-                                - '${FunctionToken}'
+                                - Fn::Sub: '${FunctionToken}'
                                 - Suffix
                 Period: 300
                 Stat: Sum
