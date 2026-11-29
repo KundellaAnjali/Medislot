@@ -220,6 +220,10 @@ Resources:
           AttributeType: N
         - AttributeName: appointment_id
           AttributeType: N
+        - AttributeName: delivery_status
+          AttributeType: S
+        - AttributeName: retry_after
+          AttributeType: N
 
       KeySchema:
         - AttributeName: notification_id
@@ -230,6 +234,15 @@ Resources:
           KeySchema:
             - AttributeName: appointment_id
               KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+        - IndexName: DeliveryStatusRetryAfterIndex
+          KeySchema:
+            - AttributeName: delivery_status
+              KeyType: HASH
+            - AttributeName: retry_after
+              KeyType: RANGE
           Projection:
             ProjectionType: ALL
 

@@ -97,7 +97,13 @@ def validate_and_claim(event, context):
                 "Choose a slot for the appointment's consultation type."
             )
         attempt = reserve_reschedule_attempt(appointment_id, max_attempts)
-        claim_target_slot(int(appointment["doctor_id"]), target_start, target_slot)
+        claim_target_slot(
+            int(appointment["doctor_id"]),
+            target_start,
+            target_slot,
+            appointment_id=appointment_id,
+            attempt=attempt,
+        )
         claim = {
             "user_id": user_id,
             "appointment_id": appointment_id,
@@ -158,30 +164,240 @@ def reserve_reschedule_attempt(appointment_id, maximum):
     return int(result["Attributes"]["attempts"]["N"])
 
 
-def claim_target_slot(doctor_id, start_time, slot):
+def claim_target_slot(doctor_id, start_time, slot, *, appointment_id, attempt):
     booked = int(slot.get("booked_count", 0))
     if booked >= int(slot.get("capacity", 0)):
         raise RescheduleError("The target slot is fully booked.")
-    slots.update_item(
-        Key={"doctor_id": doctor_id, "slot_start_time": start_time},
-        UpdateExpression=(
-            "SET booked_count = booked_count + :one, "
-            "version = version + :one"
-        ),
-        ConditionExpression=(
-            "#status = :active AND booked_count = :booked "
-            "AND version = :version AND booked_count < #capacity "
-            "AND slot_start_time > :now"
-        ),
-        ExpressionAttributeNames={"#status": "status", "#capacity": "capacity"},
-        ExpressionAttributeValues={
-            ":one": 1,
-            ":active": 1,
-            ":booked": booked,
-            ":version": int(slot["version"]),
-            ":now": slot_key(india_now()),
-        },
+    now = utc_now()
+    marker = target_reservation_marker(appointment_id, attempt)
+    client.transact_write_items(
+        TransactItems=[
+            {
+                "Put": {
+                    "TableName": IDEMPOTENCY_TABLE_NAME,
+                    "Item": {
+                        "idempotency_key": {"S": marker},
+                        "status": {"S": "RESERVED"},
+                        "created_at": {"S": now.isoformat()},
+                        "expires_at": {
+                            "N": str(
+                                int(
+                                    (
+                                        now
+                                        + timedelta(
+                                            days=get_parameter(
+                                                "RESCHEDULE_IDEMPOTENCY_TTL_DAYS"
+                                            )
+                                        )
+                                    ).timestamp()
+                                )
+                            )
+                        },
+                    },
+                    "ConditionExpression": "attribute_not_exists(idempotency_key)",
+                }
+            },
+            {
+                "Update": {
+                    "TableName": SLOTS_TABLE_NAME,
+                    "Key": {
+                        "doctor_id": {"N": str(doctor_id)},
+                        "slot_start_time": {"S": start_time},
+                    },
+                    "UpdateExpression": (
+                        "SET booked_count = booked_count + :one, "
+                        "version = version + :one"
+                    ),
+                    "ConditionExpression": (
+                        "#status = :active AND booked_count = :booked "
+                        "AND version = :version AND booked_count < #capacity "
+                        "AND slot_start_time > :now"
+                    ),
+                    "ExpressionAttributeNames": {
+                        "#status": "status",
+                        "#capacity": "capacity",
+                    },
+                    "ExpressionAttributeValues": {
+                        ":one": {"N": "1"},
+                        ":active": {"N": "1"},
+                        ":booked": {"N": str(booked)},
+                        ":version": {"N": str(int(slot["version"]))},
+                        ":now": {"S": slot_key(india_now())},
+                    },
+                }
+            },
+        ]
     )
+
+
+def target_reservation_marker(appointment_id, attempt):
+    return f"reschedule-target:{appointment_id}:{attempt}"
+
+
+def mark_target_reservation_committed(claim):
+    marker = target_reservation_marker(
+        claim["appointment_id"], claim["attempt"]
+    )
+    try:
+        client.update_item(
+            TableName=IDEMPOTENCY_TABLE_NAME,
+            Key={"idempotency_key": {"S": marker}},
+            UpdateExpression="SET #status = :committed",
+            ConditionExpression="#status = :reserved",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":committed": {"S": "COMMITTED"},
+                ":reserved": {"S": "RESERVED"},
+            },
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        reservation = client.get_item(
+            TableName=IDEMPOTENCY_TABLE_NAME,
+            Key={"idempotency_key": {"S": marker}},
+            ConsistentRead=True,
+        ).get("Item")
+        if reservation and reservation.get("status", {}).get("S") == "COMMITTED":
+            return
+        raise
+
+
+def release_target_reservation(claim, *, only_if_reserved=False):
+    marker = target_reservation_marker(
+        claim["appointment_id"], claim["attempt"]
+    )
+    reservation = client.get_item(
+        TableName=IDEMPOTENCY_TABLE_NAME,
+        Key={"idempotency_key": {"S": marker}},
+        ConsistentRead=True,
+    ).get("Item")
+    if not reservation or reservation.get("status", {}).get("S") == "RELEASED":
+        return
+    status = reservation.get("status", {}).get("S")
+    if only_if_reserved and status != "RESERVED":
+        return
+
+    now = utc_now()
+    try:
+        client.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": IDEMPOTENCY_TABLE_NAME,
+                        "Key": {"idempotency_key": {"S": marker}},
+                        "UpdateExpression": "SET #status = :released",
+                        "ConditionExpression": "#status = :expected",
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":released": {"S": "RELEASED"},
+                            ":expected": {"S": status},
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": SLOTS_TABLE_NAME,
+                        "Key": {
+                            "doctor_id": {"N": str(claim["doctor_id"])},
+                            "slot_start_time": {
+                                "S": slot_key(claim["target_slot_start_time"])
+                            },
+                        },
+                        "UpdateExpression": (
+                            "SET booked_count = booked_count - :one, "
+                            "version = version + :one"
+                        ),
+                        "ConditionExpression": "booked_count >= :one",
+                        "ExpressionAttributeValues": {":one": {"N": "1"}},
+                    }
+                },
+            ]
+        )
+    except ClientError as error:
+        latest = client.get_item(
+            TableName=IDEMPOTENCY_TABLE_NAME,
+            Key={"idempotency_key": {"S": marker}},
+            ConsistentRead=True,
+        ).get("Item")
+        if latest and latest.get("status", {}).get("S") == "RELEASED":
+            return
+        raise error
+
+
+def restore_original_slot_if_released(claim):
+    release_marker = reschedule_slot_marker(
+        claim, "original-release", claim["original_slot_start_time"]
+    )
+    released = client.get_item(
+        TableName=IDEMPOTENCY_TABLE_NAME,
+        Key={"idempotency_key": {"S": release_marker}},
+        ConsistentRead=True,
+    ).get("Item")
+    if not released:
+        return False
+
+    marker = reschedule_slot_marker(
+        claim, "original-restore", claim["original_slot_start_time"]
+    )
+    now = utc_now()
+    try:
+        client.transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": IDEMPOTENCY_TABLE_NAME,
+                        "Item": {
+                            "idempotency_key": {"S": marker},
+                            "created_at": {"S": now.isoformat()},
+                            "expires_at": {
+                                "N": str(
+                                    int(
+                                        (
+                                            now
+                                            + timedelta(
+                                                days=get_parameter(
+                                                    "RESCHEDULE_IDEMPOTENCY_TTL_DAYS"
+                                                )
+                                            )
+                                        ).timestamp()
+                                    )
+                                )
+                            },
+                        },
+                        "ConditionExpression": "attribute_not_exists(idempotency_key)",
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": SLOTS_TABLE_NAME,
+                        "Key": {
+                            "doctor_id": {"N": str(claim["doctor_id"])},
+                            "slot_start_time": {
+                                "S": slot_key(claim["original_slot_start_time"])
+                            },
+                        },
+                        "UpdateExpression": (
+                            "SET booked_count = booked_count + :one, "
+                            "version = version + :one"
+                        ),
+                        "ConditionExpression": "booked_count < #capacity",
+                        "ExpressionAttributeNames": {"#capacity": "capacity"},
+                        "ExpressionAttributeValues": {":one": {"N": "1"}},
+                    }
+                },
+            ]
+        )
+    except ClientError as error:
+        existing = client.get_item(
+            TableName=IDEMPOTENCY_TABLE_NAME,
+            Key={"idempotency_key": {"S": marker}},
+            ConsistentRead=True,
+        ).get("Item")
+        if existing:
+            return True
+        raise error
+    return True
 
 
 def update_appointment(event, context):
@@ -211,6 +427,7 @@ def update_appointment(event, context):
             if cursor.rowcount != 1:
                 raise RescheduleError("Appointment changed; retry the reschedule.")
         connection.commit()
+        mark_target_reservation_committed(claim)
         return {"appointment_updated": True}
     except Exception:
         connection.rollback()
@@ -233,6 +450,7 @@ def release_original(event, context):
 def compensate(event, context):
     claim = event.get("claim") or event["claimState"]["claim"]
     connection = get_connection()
+    current_matches_target = False
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -246,15 +464,22 @@ def compensate(event, context):
             )
             current = cursor.fetchone()
             if not current:
+                release_target_reservation(claim, only_if_reserved=True)
                 raise RescheduleError(
                     "Appointment was not found during compensation."
                 )
             current_start = slot_key(current["slot_start_time"])
-            if (
+            current_matches_target = (
                 int(current["slot_id"]) == int(claim["target_slot_id"])
                 and current_start == claim["target_slot_start_time"]
                 and current["status"] == "BOOKED"
-            ):
+            )
+            current_matches_original = (
+                int(current["slot_id"]) == int(claim["original_slot_id"])
+                and current_start == claim["original_slot_start_time"]
+            )
+            if current_matches_target:
+                restore_original_slot_if_released(claim)
                 cursor.execute(
                     """
                     UPDATE appointments
@@ -277,34 +502,25 @@ def compensate(event, context):
                     raise RescheduleError(
                         "Could not restore the appointment during compensation."
                     )
-            elif not (
-                int(current["slot_id"]) == int(claim["original_slot_id"])
-                and current_start == claim["original_slot_start_time"]
-            ):
-                raise RescheduleError(
-                    "Appointment changed before compensation could restore it."
-                )
         connection.commit()
     except Exception:
         connection.rollback()
         raise
     finally:
         connection.close()
-    release_slot(
+    release_target_reservation(
         claim,
-        slot_id=claim["target_slot_id"],
-        start_time=claim["target_slot_start_time"],
-        marker_kind="compensation",
+        only_if_reserved=not (current_matches_target or current_matches_original),
     )
     publish_metric("ReschedulesCompensated")
-    return {"compensated": True}
+    return {
+        "compensated": True,
+        "appointment_restored": current_matches_target,
+    }
 
 
 def release_slot(claim, *, slot_id, start_time, marker_kind):
-    marker = (
-        f"reschedule:{marker_kind}:{claim['appointment_id']}:"
-        f"{claim['attempt']}:{uuid.uuid5(uuid.NAMESPACE_URL, start_time).hex[:12]}"
-    )
+    marker = reschedule_slot_marker(claim, marker_kind, start_time)
     now = utc_now()
     start_time = slot_key(start_time)
     current_slot = slots.get_item(
@@ -371,6 +587,13 @@ def release_slot(claim, *, slot_id, start_time, marker_kind):
         if existing:
             return
         raise error
+
+
+def reschedule_slot_marker(claim, marker_kind, start_time):
+    return (
+        f"reschedule:{marker_kind}:{claim['appointment_id']}:"
+        f"{claim['attempt']}:{uuid.uuid5(uuid.NAMESPACE_URL, start_time).hex[:12]}"
+    )
 
 
 def publish_rescheduled(event, context):

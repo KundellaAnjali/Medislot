@@ -6,10 +6,6 @@ Parameters:
   EnvironmentName:
     Type: String
 
-  NotificationSenderEmail:
-    Type: String
-    Description: Verified Amazon SES email identity used for appointment messages
-
 Globals:
   Function:
     Runtime: python3.12
@@ -203,6 +199,7 @@ Resources:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
+          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -336,6 +333,14 @@ Resources:
                 },
                 "ResultPath": "$.releaseState",
                 "Next": "PublishEvents",
+                "Retry": [
+                  {
+                    "ErrorEquals": ["States.ALL"],
+                    "IntervalSeconds": 2,
+                    "MaxAttempts": 3,
+                    "BackoffRate": 2
+                  }
+                ],
                 "Catch": [
                   {
                     "ErrorEquals": ["States.ALL"],
@@ -370,6 +375,14 @@ Resources:
                   "Payload.$": "$"
                 },
                 "ResultSelector": {"result.$": "$.Payload"},
+                "Retry": [
+                  {
+                    "ErrorEquals": ["States.ALL"],
+                    "IntervalSeconds": 2,
+                    "MaxAttempts": 3,
+                    "BackoffRate": 2
+                  }
+                ],
                 "End": true
               }
             }
@@ -651,11 +664,12 @@ Resources:
       Handler: notification_dispatcher.lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-AppointmentNotificationRoleArn"
       Environment:
         Variables:
-          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
+          NOTIFICATIONS_TABLE_NAME: !Sub "${EnvironmentName}-notifications"
           NOTIFICATION_TOPIC_ARN: !Ref AppointmentNotificationsTopic
+          MAX_NOTIFICATION_ATTEMPTS: "5"
       Events:
         AppointmentNotificationMessages:
           Type: SQS
@@ -663,62 +677,37 @@ Resources:
             Queue: !GetAtt AppointmentNotificationsQueue.Arn
             BatchSize: 10
 
-  AppointmentNotificationFunction:
+  FailedNotificationRetryFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub "${EnvironmentName}-appointment-email-notification"
-      Handler: appointment_notification.lambda_handler
+      FunctionName: !Sub "${EnvironmentName}-failed-notification-retry"
+      Handler: notification_dispatcher.retry_failed_lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
         Fn::ImportValue: !Sub "${EnvironmentName}-AppointmentNotificationRoleArn"
       Environment:
         Variables:
-          NOTIFICATION_SENDER_EMAIL: !Ref NotificationSenderEmail
           NOTIFICATIONS_TABLE_NAME: !Sub "${EnvironmentName}-notifications"
+          NOTIFICATION_TOPIC_ARN: !Ref AppointmentNotificationsTopic
+          MAX_NOTIFICATION_ATTEMPTS: "5"
 
-  AppointmentBookedNotificationRule:
+  FailedNotificationRetrySchedule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Send a patient email when an appointment is booked
-      EventPattern:
-        source:
-          - medislot.appointments
-        detail-type:
-          - AppointmentBooked
-      State: DISABLED
+      Description: Retry failed SNS notification publications
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
       Targets:
-        - Id: AppointmentBookedEmailTarget
-          Arn: !GetAtt AppointmentNotificationFunction.Arn
+        - Id: FailedNotificationRetryTarget
+          Arn: !GetAtt FailedNotificationRetryFunction.Arn
 
-  AppointmentCancelledNotificationRule:
-    Type: AWS::Events::Rule
-    Properties:
-      Description: Send a patient email when an appointment is cancelled
-      EventPattern:
-        source:
-          - medislot.appointments
-        detail-type:
-          - AppointmentCancelled
-      State: DISABLED
-      Targets:
-        - Id: AppointmentCancelledEmailTarget
-          Arn: !GetAtt AppointmentNotificationFunction.Arn
-
-  AppointmentBookedNotificationPermission:
+  FailedNotificationRetryInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
       Action: lambda:InvokeFunction
-      FunctionName: !Ref AppointmentNotificationFunction
+      FunctionName: !Ref FailedNotificationRetryFunction
       Principal: events.amazonaws.com
-      SourceArn: !GetAtt AppointmentBookedNotificationRule.Arn
-
-  AppointmentCancelledNotificationPermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref AppointmentNotificationFunction
-      Principal: events.amazonaws.com
-      SourceArn: !GetAtt AppointmentCancelledNotificationRule.Arn
+      SourceArn: !GetAtt FailedNotificationRetrySchedule.Arn
 
   PatientApiAuthorizer:
     Type: AWS::ApiGateway::Authorizer
