@@ -25,7 +25,7 @@ does not confirm delivery to a topic subscriber.
 Alarms send notifications to the stack-managed SNS topic:
 
 - API Gateway 5xx rate above 5% in a five-minute period.
-- Lambda error rate above 5% across this environment's functions.
+- Any tracked Lambda function's error rate above 5% in a five-minute period.
 - Booking conditional-check failure rate above 5%.
 - Any notification reaching its final failure state after five attempts.
 - Any reschedule compensation path.

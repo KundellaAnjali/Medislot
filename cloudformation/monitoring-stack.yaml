@@ -1,4 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::LanguageExtensions
 Description: MediSlot operational CloudWatch dashboard and alarms
 
 Parameters:
@@ -17,6 +18,67 @@ Conditions:
     - !Equals
       - !Ref AlarmEmail
       - ''
+
+Mappings:
+  LambdaFunctionNames:
+    SchemaInit:
+      Suffix: schema-init
+    RegisterUser:
+      Suffix: register-user
+    LoginUser:
+      Suffix: login-user
+    RefreshToken:
+      Suffix: refresh-token
+    LogoutUser:
+      Suffix: logout-user
+    Authorizer:
+      Suffix: authorizer
+    DoctorApi:
+      Suffix: doctor-api
+    SlotMaterializer:
+      Suffix: slot-materializer
+    PatientProfile:
+      Suffix: patient-profile
+    DoctorSearch:
+      Suffix: doctor-search
+    DoctorPublicProfile:
+      Suffix: doctor-public-profile
+    DoctorAvailability:
+      Suffix: doctor-availability
+    AppointmentBooking:
+      Suffix: appointment-booking
+    Appointments:
+      Suffix: appointments
+    AppointmentCompletion:
+      Suffix: appointment-completion
+    AppointmentRescheduleApi:
+      Suffix: appointment-reschedule-api
+    RescheduleValidateClaim:
+      Suffix: reschedule-validate-claim
+    RescheduleUpdateAppointment:
+      Suffix: reschedule-update-appointment
+    RescheduleReleaseOriginal:
+      Suffix: reschedule-release-original
+    RescheduleCompensate:
+      Suffix: reschedule-compensate
+    ReschedulePublishEvents:
+      Suffix: reschedule-publish-events
+    PatientWaitlists:
+      Suffix: patient-waitlists
+    PatientWaitlistOffers:
+      Suffix: patient-waitlist-offers
+    WaitlistPromotion:
+      Suffix: waitlist-promotion
+    WaitlistExpiry:
+      Suffix: waitlist-expiry
+    AppointmentReminderDispatcher:
+      Suffix: appointment-reminder-dispatcher
+    AppointmentNoShowSweeper:
+      Suffix: appointment-no-show-sweeper
+    AppointmentNotificationDispatcher:
+      Suffix: appointment-notification-dispatcher
+    FailedNotificationRetry:
+      Suffix: failed-notification-retry
 
 Resources:
   AlarmTopic:
@@ -304,34 +366,89 @@ Resources:
           Expression: IF(requests>0,100*errors/requests,0)
           ReturnData: true
 
-  LambdaErrorRateAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub "${EnvironmentName}-medislot-lambda-error-rate"
-      AlarmDescription: Lambda error rate exceeds 5 percent over five minutes
-      ComparisonOperator: GreaterThanThreshold
-      Threshold: 0.05
-      EvaluationPeriods: 1
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlarmTopic
-      Metrics:
-        - Id: errors
-          Expression: !Sub >-
-            SELECT SUM(Errors) FROM SCHEMA("AWS/Lambda", FunctionName)
-            WHERE FunctionName LIKE '${EnvironmentName}-%'
-          Period: 300
-          ReturnData: false
-        - Id: invocations
-          Expression: !Sub >-
-            SELECT SUM(Invocations) FROM SCHEMA("AWS/Lambda", FunctionName)
-            WHERE FunctionName LIKE '${EnvironmentName}-%'
-          Period: 300
-          ReturnData: false
-        - Id: errorrate
-          Label: Lambda error rate
-          Expression: IF(invocations>0,errors/invocations,0)
-          ReturnData: true
+  'Fn::ForEach::LambdaErrorRateAlarms':
+    - FunctionToken
+    - - SchemaInit
+      - RegisterUser
+      - LoginUser
+      - RefreshToken
+      - LogoutUser
+      - Authorizer
+      - DoctorApi
+      - SlotMaterializer
+      - PatientProfile
+      - DoctorSearch
+      - DoctorPublicProfile
+      - DoctorAvailability
+      - AppointmentBooking
+      - Appointments
+      - AppointmentCompletion
+      - AppointmentRescheduleApi
+      - RescheduleValidateClaim
+      - RescheduleUpdateAppointment
+      - RescheduleReleaseOriginal
+      - RescheduleCompensate
+      - ReschedulePublishEvents
+      - PatientWaitlists
+      - PatientWaitlistOffers
+      - WaitlistPromotion
+      - WaitlistExpiry
+      - AppointmentReminderDispatcher
+      - AppointmentNoShowSweeper
+      - AppointmentNotificationDispatcher
+      - FailedNotificationRetry
+    - 'LambdaErrorRateAlarm${FunctionToken}':
+        Type: AWS::CloudWatch::Alarm
+        Properties:
+          AlarmName: !Sub "${EnvironmentName}-medislot-lambda-${FunctionToken}-error-rate"
+          AlarmDescription: !Sub "Lambda error rate exceeds 5 percent for ${EnvironmentName}-${FunctionToken} over five minutes"
+          ComparisonOperator: GreaterThanThreshold
+          Threshold: 0.05
+          EvaluationPeriods: 1
+          TreatMissingData: notBreaching
+          AlarmActions:
+            - !Ref AlarmTopic
+          Metrics:
+            - Id: errors
+              ReturnData: false
+              MetricStat:
+                Metric:
+                  Namespace: AWS/Lambda
+                  MetricName: Errors
+                  Dimensions:
+                    - Name: FunctionName
+                      Value:
+                        Fn::Sub:
+                          - "${EnvironmentName}-${FunctionSuffix}"
+                          - FunctionSuffix:
+                              Fn::FindInMap:
+                                - LambdaFunctionNames
+                                - '${FunctionToken}'
+                                - Suffix
+                Period: 300
+                Stat: Sum
+            - Id: invocations
+              ReturnData: false
+              MetricStat:
+                Metric:
+                  Namespace: AWS/Lambda
+                  MetricName: Invocations
+                  Dimensions:
+                    - Name: FunctionName
+                      Value:
+                        Fn::Sub:
+                          - "${EnvironmentName}-${FunctionSuffix}"
+                          - FunctionSuffix:
+                              Fn::FindInMap:
+                                - LambdaFunctionNames
+                                - '${FunctionToken}'
+                                - Suffix
+                Period: 300
+                Stat: Sum
+            - Id: errorrate
+              Label: Lambda error rate
+              Expression: IF(invocations>0,errors/invocations,0)
+              ReturnData: true
 
   ConditionalCheckFailureRateAlarm:
     Type: AWS::CloudWatch::Alarm
