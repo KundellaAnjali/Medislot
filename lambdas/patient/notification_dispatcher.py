@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -22,10 +23,105 @@ RETRY_BASE_SECONDS = 60
 RETRY_MAX_SECONDS = 3600
 RETRY_BATCH_SIZE = 100
 
+NOTIFICATION_TITLES = {
+    "AppointmentBooked": "Appointment booking confirmed",
+    "AppointmentRescheduled": "Appointment rescheduled",
+    "AppointmentCancelled": "Appointment cancelled",
+    "AppointmentCompleted": "Appointment completed",
+    "AppointmentNoShow": "Appointment marked as no-show",
+    "AppointmentReminder": "Appointment reminder",
+    "RefundRecorded": "Refund details",
+    "WaitlistHoldOfferIssued": "Waitlist slot offer",
+    "OfferExpired": "Waitlist offer expired",
+    "WaitlistJoined": "Waitlist confirmation",
+    "WaitlistLeft": "Waitlist update",
+    "WaitlistPromotionAccepted": "Waitlist offer accepted",
+}
+
 
 def notification_record_id(notification_ref):
     digest = hashlib.sha256(notification_ref.encode("utf-8")).hexdigest()
     return int(digest[:15], 16)
+
+
+def format_email_message(payload):
+    detail = payload.get("detail") or {}
+    event_type = payload.get("notification_type", "Appointment update")
+    title = NOTIFICATION_TITLES.get(event_type, "MediSlot update")
+    first_name = detail.get("patient_first_name")
+    lines = [
+        f"Hello {first_name}," if first_name else "Hello,",
+        "",
+        title,
+        "",
+    ]
+
+    fields = (
+        ("Appointment ID", "appointment_id"),
+        ("Doctor", "doctor_name"),
+        ("Consultation", "consultation_type"),
+        ("Fee", "fee"),
+        ("Duration", "duration_minutes"),
+        ("Date and time", "slot_start_time"),
+        ("Hospital", "hospital"),
+        ("City", "city"),
+        ("Status", "status"),
+        ("Payment method", "payment_method"),
+        ("Payment status", "payment_status"),
+        ("Refund amount", "refund_amount"),
+        ("Deduction", "deduction_amount"),
+        ("Refund reason", "refund_reason"),
+        ("Reminder", "reminder_hours"),
+        ("Waitlist offer ID", "offer_id"),
+    )
+    for label, key in fields:
+        value = detail.get(key)
+        if value is None or value == "":
+            continue
+        if key == "slot_start_time":
+            value = format_appointment_time(value)
+        elif key in {"fee", "refund_amount", "deduction_amount"}:
+            value = format_currency(value)
+        elif key == "duration_minutes":
+            value = f"{value} minutes"
+        elif key == "reminder_hours":
+            value = f"{value} hours before your appointment"
+        lines.append(f"{label}: {value}")
+
+    old_start = detail.get("old_slot_start_time")
+    if old_start:
+        lines.append(f"Previous date and time: {format_appointment_time(old_start)}")
+
+    lines.extend(
+        [
+            "",
+            "Thank you,",
+            "MediSlot",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def format_appointment_time(value):
+    try:
+        appointment_time = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    if appointment_time.tzinfo is None:
+        return appointment_time.strftime("%d %b %Y, %I:%M %p IST")
+    timezone_label = (
+        "IST"
+        if appointment_time.utcoffset().total_seconds() == 5.5 * 60 * 60
+        else appointment_time.strftime("%Z") or appointment_time.strftime("%z")
+    )
+    return f"{appointment_time.strftime('%d %b %Y, %I:%M %p')} {timezone_label}"
+
+
+def format_currency(value):
+    try:
+        return f"INR {float(value):,.2f}"
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def lambda_handler(event, context):
@@ -177,8 +273,11 @@ def _send_notification(notification_id):
     try:
         result = sns.publish(
             TopicArn=topic_arn,
-            Subject=f"MediSlot {claim['event_type']}",
-            Message=json.dumps(payload, default=str, separators=(",", ":")),
+            Subject=(
+                "MediSlot: "
+                f"{NOTIFICATION_TITLES.get(claim['event_type'], 'Update')}"
+            ),
+            Message=format_email_message(payload),
             MessageAttributes=message_attributes,
         )
     except (BotoCoreError, ClientError) as error:

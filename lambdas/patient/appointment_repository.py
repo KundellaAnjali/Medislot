@@ -123,11 +123,23 @@ class AppointmentRepository:
 
                 cursor.execute(
                     """
-                    SELECT fee
-                    FROM doctor_consulting_types
-                    WHERE doctor_id = %s
-                      AND consultation_type_id = %s
-                      AND is_active = TRUE
+                    SELECT dct.fee,
+                           ct.consultation_name,
+                           ct.duration_minutes,
+                           TRIM(CONCAT_WS(' ', d.first_name, d.last_name))
+                               AS doctor_name,
+                           h.hospital_name,
+                           h.city
+                    FROM doctor_consulting_types dct
+                    JOIN consultation_types ct
+                      ON ct.consultation_type_id = dct.consultation_type_id
+                    JOIN doctors d
+                      ON d.doctor_id = dct.doctor_id
+                    LEFT JOIN hospitals h
+                      ON h.hospital_id = d.hospital_id
+                    WHERE dct.doctor_id = %s
+                      AND dct.consultation_type_id = %s
+                      AND dct.is_active = TRUE
                     FOR UPDATE
                     """,
                     (doctor_id, consultation_type_id),
@@ -199,6 +211,12 @@ class AppointmentRepository:
                         "first_name": patient["first_name"],
                     },
                     "slot_start_time": slot_start_time,
+                    "doctor_name": consultation["doctor_name"],
+                    "consultation_type": consultation["consultation_name"],
+                    "duration_minutes": int(consultation["duration_minutes"]),
+                    "fee": str(consultation["fee"]),
+                    "hospital": consultation["hospital_name"],
+                    "city": consultation["city"],
                     "message": (
                         "Test payment failed; the slot reservation was released."
                         if payment_outcome == "FAILED"

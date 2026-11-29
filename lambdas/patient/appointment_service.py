@@ -203,9 +203,14 @@ class AppointmentService:
             "patient_id": str(payload["patient_id"]),
             "doctor_id": str(payload["doctor_id"]),
             "slot_id": str(payload["slot_id"]),
-            "patient_email": payload["_notification"]["email"],
             "patient_first_name": payload["_notification"]["first_name"] or "",
             "slot_start_time": payload["slot_start_time"],
+            "doctor_name": payload.get("doctor_name"),
+            "consultation_type": payload.get("consultation_type"),
+            "duration_minutes": payload.get("duration_minutes"),
+            "fee": payload.get("fee"),
+            "hospital": payload.get("hospital"),
+            "city": payload.get("city"),
             "status": "BOOKED",
         }
         try:

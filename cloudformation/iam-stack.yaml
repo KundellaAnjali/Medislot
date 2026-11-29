@@ -312,15 +312,11 @@ Resources:
                 Action:
                   - sns:Subscribe
                   - sns:ListSubscriptionsByTopic
-                Resource:
-                  - !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${EnvironmentName}-appointment-notifications"
-              - Effect: Allow
-                Action:
                   - sns:GetSubscriptionAttributes
                   - sns:SetSubscriptionAttributes
                   - sns:Unsubscribe
                 Resource:
-                  - !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${EnvironmentName}-appointment-notifications:*"
+                  - !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${EnvironmentName}-appointment-notifications"
 
   AppointmentLambdaRole:
     Type: AWS::IAM::Role
