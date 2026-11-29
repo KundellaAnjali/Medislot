@@ -13,7 +13,6 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
-APPOINTMENT_NOTIFICATION_TOPIC_ARN = os.environ["APPOINTMENT_NOTIFICATION_TOPIC_ARN"]
 ssm = boto3.client("ssm")
 sns = boto3.client("sns")
 parameter_cache = {}
@@ -197,10 +196,19 @@ def patient_email_subscription(user_id):
         connection.close()
 
 
+def appointment_notification_topic_arn():
+    topic_arn = os.environ.get("APPOINTMENT_NOTIFICATION_TOPIC_ARN")
+    if not topic_arn:
+        raise RuntimeError(
+            "APPOINTMENT_NOTIFICATION_TOPIC_ARN is required for email notifications."
+        )
+    return topic_arn
+
+
 def subscriptions_for_email(email):
     paginator = sns.get_paginator("list_subscriptions_by_topic")
     subscriptions = []
-    for page in paginator.paginate(TopicArn=APPOINTMENT_NOTIFICATION_TOPIC_ARN):
+    for page in paginator.paginate(TopicArn=appointment_notification_topic_arn()):
         subscriptions.extend(
             subscription
             for subscription in page.get("Subscriptions", [])
@@ -277,7 +285,7 @@ def email_notification_preferences(user_id, method, event):
     if body["enabled"]:
         if not subscriptions:
             subscription = sns.subscribe(
-                TopicArn=APPOINTMENT_NOTIFICATION_TOPIC_ARN,
+                TopicArn=appointment_notification_topic_arn(),
                 Protocol="email",
                 Endpoint=email,
                 Attributes={
