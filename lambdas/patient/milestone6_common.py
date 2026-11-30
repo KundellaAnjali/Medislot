@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import boto3
+from botocore.exceptions import ClientError
 
 try:
     from .appointment_repository import get_connection
@@ -18,6 +19,7 @@ EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "default")
 ssm = boto3.client("ssm")
 eventbridge = boto3.client("events")
 cloudwatch = boto3.client("cloudwatch")
+dynamodb = boto3.client("dynamodb")
 parameter_cache = {}
 INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
@@ -74,6 +76,188 @@ def get_parameter(parameter_name, *, integer=True):
         parameter_cache[parameter_name] = result["Parameter"]["Value"]
     value = parameter_cache[parameter_name]
     return int(value) if integer else value
+
+
+class RescheduleLimitReached(Exception):
+    pass
+
+
+def reschedule_count_key(appointment_id):
+    return f"reschedule-count:{int(appointment_id)}"
+
+
+def reschedule_operation_key(operation_id):
+    return f"reschedule-operation:{operation_id}"
+
+
+def get_reschedule_count(appointment_id):
+    result = dynamodb.get_item(
+        TableName=f"{ENVIRONMENT}-idempotency-keys",
+        Key={
+            "idempotency_key": {
+                "S": reschedule_count_key(appointment_id)
+            }
+        },
+        ConsistentRead=True,
+    )
+    item = result.get("Item")
+    return int(item.get("reschedule_count", {}).get("N", "0")) if item else 0
+
+
+def reserve_reschedule_count(appointment_id, operation_id):
+    now = utc_now()
+    ttl_days = get_parameter("RESCHEDULE_IDEMPOTENCY_TTL_DAYS")
+    table_name = f"{ENVIRONMENT}-idempotency-keys"
+    try:
+        dynamodb.transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": table_name,
+                        "Item": {
+                            "idempotency_key": {
+                                "S": reschedule_operation_key(operation_id)
+                            },
+                            "status": {"S": "RESERVED"},
+                            "created_at": {"S": now.isoformat()},
+                            "expires_at": {
+                                "N": str(
+                                    int(
+                                        (now + timedelta(days=ttl_days)).timestamp()
+                                    )
+                                )
+                            },
+                        },
+                        "ConditionExpression": (
+                            "attribute_not_exists(idempotency_key)"
+                        ),
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": {
+                            "idempotency_key": {
+                                "S": reschedule_count_key(appointment_id)
+                            }
+                        },
+                        "UpdateExpression": (
+                            "SET reschedule_count = "
+                            "if_not_exists(reschedule_count, :zero) + :one"
+                        ),
+                        "ConditionExpression": (
+                            "attribute_not_exists(reschedule_count) "
+                            "OR reschedule_count < :maximum"
+                        ),
+                        "ExpressionAttributeValues": {
+                            ":zero": {"N": "0"},
+                            ":one": {"N": "1"},
+                            ":maximum": {"N": "2"},
+                        },
+                    }
+                },
+            ]
+        )
+    except ClientError as error:
+        if (
+            error.response.get("Error", {}).get("Code")
+            == "TransactionCanceledException"
+            and get_reschedule_count(appointment_id) >= 2
+        ):
+            raise RescheduleLimitReached from error
+        raise
+
+
+def update_reschedule_operation(operation_id, expected_status, new_status):
+    try:
+        dynamodb.update_item(
+            TableName=f"{ENVIRONMENT}-idempotency-keys",
+            Key={
+                "idempotency_key": {
+                    "S": reschedule_operation_key(operation_id)
+                }
+            },
+            UpdateExpression="SET #status = :new_status",
+            ConditionExpression="#status = :expected_status",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":expected_status": {"S": expected_status},
+                ":new_status": {"S": new_status},
+            },
+        )
+    except Exception:
+        item = dynamodb.get_item(
+            TableName=f"{ENVIRONMENT}-idempotency-keys",
+            Key={
+                "idempotency_key": {
+                    "S": reschedule_operation_key(operation_id)
+                }
+            },
+            ConsistentRead=True,
+        ).get("Item")
+        if item and item.get("status", {}).get("S") == new_status:
+            return
+        raise
+
+
+def release_reschedule_count(appointment_id, operation_id):
+    table_name = f"{ENVIRONMENT}-idempotency-keys"
+    try:
+        dynamodb.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": {
+                            "idempotency_key": {
+                                "S": reschedule_operation_key(operation_id)
+                            }
+                        },
+                        "UpdateExpression": "SET #status = :reverted",
+                        "ConditionExpression": (
+                            "#status IN (:reserved, :applied)"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":reserved": {"S": "RESERVED"},
+                            ":applied": {"S": "APPLIED"},
+                            ":reverted": {"S": "REVERTED"},
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": {
+                            "idempotency_key": {
+                                "S": reschedule_count_key(appointment_id)
+                            }
+                        },
+                        "UpdateExpression": (
+                            "SET reschedule_count = reschedule_count - :one"
+                        ),
+                        "ConditionExpression": "reschedule_count >= :one",
+                        "ExpressionAttributeValues": {":one": {"N": "1"}},
+                    }
+                },
+            ]
+        )
+    except Exception:
+        item = dynamodb.get_item(
+            TableName=table_name,
+            Key={
+                "idempotency_key": {
+                    "S": reschedule_operation_key(operation_id)
+                }
+            },
+            ConsistentRead=True,
+        ).get("Item")
+        if not item:
+            return
+        status = item.get("status", {}).get("S") if item else None
+        if status in {"REVERTED", "COMMITTED"}:
+            return
+        raise
 
 
 def publish_metric(name, value=1, unit="Count", dimensions=None):

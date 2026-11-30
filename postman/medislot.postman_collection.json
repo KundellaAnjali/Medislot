@@ -590,7 +590,7 @@
               }
             },
             "url": "{{baseUrl}}/appointments/{{appointmentId}}",
-            "description": "Requires a PATIENT token. Use an available future slot's exact start_time from Get doctor availability (IST ISO-8601 with +05:30). The workflow responds with PROCESSING; check Get appointment again after it completes. Current limit is two attempts per appointment."
+            "description": "Requires a PATIENT token. Use an available future slot's exact start_time from Get doctor availability (IST ISO-8601 with +05:30). Each appointment can be rescheduled at most twice. The workflow responds with PROCESSING; check Get appointment again after it completes."
           },
           "response": []
         },
@@ -656,7 +656,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"doctor_id\": {{doctorId}},\n  \"slot_id\": {{waitlistSlotId}},\n  \"slot_start_time\": \"{{waitlistSlotStartTime}}\",\n  \"consultation_type_id\": {{consultationTypeId}},\n  \"payment_method\": \"UPI\"\n}",
+              "raw": "{\n  \"doctor_id\": {{doctorId}},\n  \"slot_id\": {{waitlistSlotId}},\n  \"slot_start_time\": \"{{waitlistSlotStartTime}}\",\n  \"consultation_type_id\": {{consultationTypeId}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -664,7 +664,7 @@
               }
             },
             "url": "{{baseUrl}}/waitlists",
-            "description": "Requires a PATIENT token. Join only a future, active, full slot. Copy slot_id and start_time from Get doctor availability for a slot whose is_full is true; slot_start_time must include +05:30. consultation_type_id and payment_method are optional (default payment method is UPI)."
+            "description": "Requires a PATIENT token. Join only a future, active, full slot. Copy slot_id and start_time from Get doctor availability for a slot whose is_full is true; slot_start_time must include +05:30. consultation_type_id is optional. When an offer is accepted, the payment simulation uses UPI."
           },
           "response": []
         },

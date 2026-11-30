@@ -1232,13 +1232,7 @@ def reschedule_patient_appointment(appointment_id):
     except ApiError as error:
         if error.status_code in {401, 403}:
             return patient_api_error(error, view="patient-appointments-view")
-        if (
-            error.status_code == 409
-            and "reschedule attempts" in str(error).casefold()
-        ):
-            flash(str(error), "popup")
-        else:
-            flash(str(error), "error")
+        flash(str(error), "popup" if error.status_code == 409 else "error")
         return redirect_to_patient_availability(
             doctor_id, start_date, end_date, page, consultation_type
         )

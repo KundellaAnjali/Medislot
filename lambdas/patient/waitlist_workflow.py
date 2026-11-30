@@ -1,7 +1,6 @@
+import hashlib
 import logging
 import os
-import time
-import uuid
 from datetime import datetime, timedelta
 
 import boto3
@@ -55,6 +54,11 @@ def scan_all(table):
         parameters["ExclusiveStartKey"] = last_key
 
 
+def offer_id_for_waitlist(waitlist_id):
+    digest = hashlib.sha256(str(waitlist_id).encode("utf-8")).hexdigest()
+    return (int(digest[:16], 16) & ((1 << 63) - 1)) + 1
+
+
 def promote_slot(detail):
     doctor_id = int(detail["doctor_id"])
     start_time = slot_key(detail["slot_start_time"])
@@ -78,20 +82,26 @@ def promote_slot(detail):
         ConsistentRead=True,
     ).get("Item")
     if active_lock:
-        return publish_unconfirmed_offer(
-            {"offer_id": int(active_lock["offer_id"]["N"])}
+        result = republish_active_offer(slot_id)
+        if result is not None:
+            return result
+        logger.error(
+            "Active waitlist offer lock has no offered entry: slot_id=%s",
+            slot_id,
         )
+        raise RuntimeError("The active waitlist offer lock has no offered entry.")
 
     queue = query_all(
         waitlists,
         KeyConditionExpression=Key("slot_id").eq(slot_id),
         ScanIndexForward=True,
+        ConsistentRead=True,
     )
     for entry in queue:
         if entry.get("status") != "WAITING":
             continue
         now = utc_now()
-        offer_id = (time.time_ns() + uuid.uuid4().int) % (2**63 - 1) + 1
+        offer_id = offer_id_for_waitlist(entry["waitlist_id"])
         duration_minutes = get_parameter("WAITLIST_OFFER_DURATION_MINUTES")
         expires_at = int((now + timedelta(minutes=duration_minutes)).timestamp())
         offer = {
@@ -101,7 +111,6 @@ def promote_slot(detail):
             "slot_id": slot_id,
             "slot_start_time": start_time,
             "consultation_type_id": int(entry["consultation_type_id"]),
-            "payment_method": entry.get("payment_method", "UPI"),
             "waitlist_id": entry["waitlist_id"],
             "joined_at": entry["joined_at"],
             "status": "ACTIVE",
@@ -116,7 +125,6 @@ def promote_slot(detail):
                             "TableName": IDEMPOTENCY_TABLE,
                             "Item": {
                                 "idempotency_key": {"S": active_lock_key},
-                                "offer_id": {"N": str(offer_id)},
                                 "created_at": {"S": now.isoformat()},
                                 "expires_at": {
                                     "N": str(
@@ -201,8 +209,11 @@ def promote_slot(detail):
                     ConsistentRead=True,
                 ).get("Item")
                 if current_lock:
-                    return publish_unconfirmed_offer(
-                        {"offer_id": int(current_lock["offer_id"]["N"])}
+                    result = republish_active_offer(slot_id)
+                    if result is not None:
+                        return result
+                    raise RuntimeError(
+                        "A waitlist offer lock exists without an offered entry."
                     )
                 continue
             raise
@@ -217,6 +228,24 @@ def promote_slot(detail):
         )
         return {"success": True, "offer_id": offer_id}
     return {"success": True, "offer_id": None}
+
+
+def republish_active_offer(slot_id):
+    queue = query_all(
+        waitlists,
+        KeyConditionExpression=Key("slot_id").eq(slot_id),
+        ScanIndexForward=True,
+        ConsistentRead=True,
+    )
+    offered_entry = next(
+        (item for item in queue if item.get("status") == "OFFERED"),
+        None,
+    )
+    if not offered_entry:
+        return None
+    return publish_unconfirmed_offer(
+        {"offer_id": offer_id_for_waitlist(offered_entry["waitlist_id"])}
+    )
 
 
 def publish_unconfirmed_offer(lock):
@@ -264,7 +293,7 @@ def expire_offer(offer):
     next_offer = None
     if next_entry:
         now = utc_now()
-        next_offer_id = (time.time_ns() + uuid.uuid4().int) % (2**63 - 1) + 1
+        next_offer_id = offer_id_for_waitlist(next_entry["waitlist_id"])
         expires_at = int(
             (
                 now
@@ -280,7 +309,6 @@ def expire_offer(offer):
             "slot_id": slot_id,
             "slot_start_time": start_time,
             "consultation_type_id": int(next_entry["consultation_type_id"]),
-            "payment_method": next_entry.get("payment_method", "UPI"),
             "waitlist_id": next_entry["waitlist_id"],
             "joined_at": next_entry["joined_at"],
             "status": "ACTIVE",
@@ -354,20 +382,6 @@ def expire_offer(offer):
                             },
                         }
                 },
-                {
-                        "Update": {
-                            "TableName": WAITLIST_TABLE,
-                            "Key": {
-                                "slot_id": {"N": "0"},
-                                "joined_at": {"S": f"PATIENT#{patient_id}"},
-                            },
-                            "UpdateExpression": (
-                                "SET active_waitlists = active_waitlists - :one"
-                            ),
-                            "ConditionExpression": "active_waitlists >= :one",
-                            "ExpressionAttributeValues": {":one": {"N": "1"}},
-                        }
-                },
             ]
         )
     if next_offer:
@@ -378,13 +392,11 @@ def expire_offer(offer):
                         "Update": {
                             "TableName": IDEMPOTENCY_TABLE,
                             "Key": {"idempotency_key": {"S": active_lock_key}},
-                            "UpdateExpression": (
-                                "SET offer_id = :new_offer, expires_at = :expires"
+                            "UpdateExpression": "SET expires_at = :expires",
+                            "ConditionExpression": (
+                                "attribute_exists(idempotency_key)"
                             ),
-                            "ConditionExpression": "offer_id = :old_offer",
                             "ExpressionAttributeValues": {
-                                ":new_offer": {"N": str(next_offer["offer_id"])},
-                                ":old_offer": {"N": str(offer_id)},
                                 ":expires": {
                                     "N": str(
                                         int(
@@ -438,10 +450,7 @@ def expire_offer(offer):
                 "Delete": {
                         "TableName": IDEMPOTENCY_TABLE,
                         "Key": {"idempotency_key": {"S": active_lock_key}},
-                        "ConditionExpression": "offer_id = :offer_id",
-                        "ExpressionAttributeValues": {
-                            ":offer_id": {"N": str(offer_id)}
-                        },
+                        "ConditionExpression": "attribute_exists(idempotency_key)",
                 }
             }
         )

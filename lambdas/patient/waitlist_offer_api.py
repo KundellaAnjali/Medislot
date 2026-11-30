@@ -191,7 +191,7 @@ def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):
                     appointment_id,
                     consultation["fee"],
                     transaction_id,
-                    offer.get("payment_method", "UPI"),
+                    "UPI",
                 ),
             )
         commit_offer(offer, appointment_id, transaction_id)
@@ -273,10 +273,7 @@ def commit_offer(offer, appointment_id, transaction_id):
                 "Delete": {
                     "TableName": IDEMPOTENCY_TABLE,
                     "Key": {"idempotency_key": {"S": lock_key}},
-                    "ConditionExpression": "offer_id = :offer_id",
-                    "ExpressionAttributeValues": {
-                        ":offer_id": {"N": str(offer_id)}
-                    },
+                    "ConditionExpression": "attribute_exists(idempotency_key)",
                 }
             },
             {
@@ -322,18 +319,6 @@ def commit_offer(offer, appointment_id, transaction_id):
                     "ExpressionAttributeValues": {
                         ":waitlist_id": {"S": offer["waitlist_id"]}
                     },
-                }
-            },
-            {
-                "Update": {
-                    "TableName": WAITLIST_TABLE,
-                    "Key": {
-                        "slot_id": {"N": "0"},
-                        "joined_at": {"S": f"PATIENT#{patient_id}"},
-                    },
-                    "UpdateExpression": "SET active_waitlists = active_waitlists - :one",
-                    "ConditionExpression": "active_waitlists >= :one",
-                    "ExpressionAttributeValues": {":one": {"N": "1"}},
                 }
             },
         ]

@@ -14,6 +14,8 @@ try:
         publish_event,
         publish_metric,
         india_now,
+        release_reschedule_count,
+        update_reschedule_operation,
         slot_key,
         utc_now,
     )
@@ -24,6 +26,8 @@ except ImportError:
         publish_event,
         publish_metric,
         india_now,
+        release_reschedule_count,
+        update_reschedule_operation,
         slot_key,
         utc_now,
     )
@@ -43,6 +47,17 @@ class RescheduleError(Exception):
 
 
 def validate_and_claim(event, context):
+    operation_id = event.get("operation_id")
+    if not operation_id:
+        raise RescheduleError("Reschedule operation ID is missing.")
+    try:
+        return _validate_and_claim(event, context, operation_id)
+    except Exception:
+        release_reschedule_count(int(event["appointment_id"]), operation_id)
+        raise
+
+
+def _validate_and_claim(event, context, operation_id):
     user_id = int(event["user_id"])
     appointment_id = int(event["appointment_id"])
     target_start = slot_key(event["target_slot_start_time"])
@@ -71,7 +86,6 @@ def validate_and_claim(event, context):
             old_start = as_india(appointment["slot_start_time"])
             now = india_now()
             cutoff_hours = get_parameter("RESCHEDULE_CUTOFF_HOURS")
-            max_attempts = get_parameter("RESCHEDULE_MAX_ATTEMPTS")
             if old_start - now <= timedelta(hours=cutoff_hours):
                 raise RescheduleError(
                     f"Appointments cannot be rescheduled within {cutoff_hours} hours of their start."
@@ -96,13 +110,12 @@ def validate_and_claim(event, context):
             raise RescheduleError(
                 "Choose a slot for the appointment's consultation type."
             )
-        attempt = reserve_reschedule_attempt(appointment_id, max_attempts)
         claim_target_slot(
             int(appointment["doctor_id"]),
             target_start,
             target_slot,
             appointment_id=appointment_id,
-            attempt=attempt,
+            operation_id=operation_id,
         )
         claim = {
             "user_id": user_id,
@@ -110,7 +123,7 @@ def validate_and_claim(event, context):
             "patient_id": int(appointment["patient_id"]),
             "doctor_id": int(appointment["doctor_id"]),
             "consultation_type_id": int(appointment["consultation_type_id"]),
-            "attempt": attempt,
+            "operation_id": operation_id,
             "original_slot_id": int(appointment["slot_id"]),
             "original_slot_start_time": slot_key(old_start),
             "target_slot_id": int(target_slot["slot_id"]),
@@ -121,55 +134,14 @@ def validate_and_claim(event, context):
         connection.close()
 
 
-def reserve_reschedule_attempt(appointment_id, maximum):
-    now = utc_now()
-    try:
-        result = client.update_item(
-            TableName=IDEMPOTENCY_TABLE_NAME,
-            Key={
-                "idempotency_key": {
-                    "S": f"reschedule-attempts:{appointment_id}"
-                }
-            },
-            UpdateExpression="SET expires_at = :expires ADD attempts :one",
-            ConditionExpression=(
-                "attribute_not_exists(attempts) OR attempts < :maximum"
-            ),
-            ExpressionAttributeValues={
-                ":expires": {
-                    "N": str(
-                        int(
-                            (
-                                now
-                                + timedelta(
-                                    days=get_parameter(
-                                        "RESCHEDULE_IDEMPOTENCY_TTL_DAYS"
-                                    )
-                                )
-                            ).timestamp()
-                        )
-                    )
-                },
-                ":one": {"N": "1"},
-                ":maximum": {"N": str(maximum)},
-            },
-            ReturnValues="UPDATED_NEW",
-        )
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            raise RescheduleError(
-                f"An appointment may be rescheduled at most {maximum} times."
-            ) from error
-        raise
-    return int(result["Attributes"]["attempts"]["N"])
-
-
-def claim_target_slot(doctor_id, start_time, slot, *, appointment_id, attempt):
+def claim_target_slot(
+    doctor_id, start_time, slot, *, appointment_id, operation_id
+):
     booked = int(slot.get("booked_count", 0))
     if booked >= int(slot.get("capacity", 0)):
         raise RescheduleError("The target slot is fully booked.")
     now = utc_now()
-    marker = target_reservation_marker(appointment_id, attempt)
+    marker = target_reservation_marker(appointment_id, operation_id)
     client.transact_write_items(
         TransactItems=[
             {
@@ -230,13 +202,13 @@ def claim_target_slot(doctor_id, start_time, slot, *, appointment_id, attempt):
     )
 
 
-def target_reservation_marker(appointment_id, attempt):
-    return f"reschedule-target:{appointment_id}:{attempt}"
+def target_reservation_marker(appointment_id, operation_id):
+    return f"reschedule-target:{appointment_id}:{operation_id}"
 
 
 def mark_target_reservation_committed(claim):
     marker = target_reservation_marker(
-        claim["appointment_id"], claim["attempt"]
+        claim["appointment_id"], claim["operation_id"]
     )
     try:
         client.update_item(
@@ -265,7 +237,7 @@ def mark_target_reservation_committed(claim):
 
 def release_target_reservation(claim, *, only_if_reserved=False):
     marker = target_reservation_marker(
-        claim["appointment_id"], claim["attempt"]
+        claim["appointment_id"], claim["operation_id"]
     )
     reservation = client.get_item(
         TableName=IDEMPOTENCY_TABLE_NAME,
@@ -427,6 +399,9 @@ def update_appointment(event, context):
             if cursor.rowcount != 1:
                 raise RescheduleError("Appointment changed; retry the reschedule.")
         connection.commit()
+        update_reschedule_operation(
+            claim["operation_id"], "RESERVED", "APPLIED"
+        )
         mark_target_reservation_committed(claim)
         return {"appointment_updated": True}
     except Exception:
@@ -466,6 +441,9 @@ def compensate(event, context):
             current = cursor.fetchone()
             if not current:
                 release_target_reservation(claim, only_if_reserved=True)
+                release_reschedule_count(
+                    claim["appointment_id"], claim["operation_id"]
+                )
                 raise RescheduleError(
                     "Appointment was not found during compensation."
                 )
@@ -513,6 +491,7 @@ def compensate(event, context):
         claim,
         only_if_reserved=not (current_matches_target or current_matches_original),
     )
+    release_reschedule_count(claim["appointment_id"], claim["operation_id"])
     publish_metric("ReschedulesCompensated")
     result = {
         "compensated": True,
@@ -605,7 +584,7 @@ def release_slot(claim, *, slot_id, start_time, marker_kind):
 def reschedule_slot_marker(claim, marker_kind, start_time):
     return (
         f"reschedule:{marker_kind}:{claim['appointment_id']}:"
-        f"{claim['attempt']}:{uuid.uuid5(uuid.NAMESPACE_URL, start_time).hex[:12]}"
+        f"{claim['operation_id']}:{uuid.uuid5(uuid.NAMESPACE_URL, start_time).hex[:12]}"
     )
 
 
@@ -615,7 +594,8 @@ def publish_rescheduled(event, context):
         "AppointmentRescheduled",
         {
             "notification_id": (
-                f"appointment-rescheduled-{claim['appointment_id']}-{claim['attempt']}"
+                f"appointment-rescheduled-{claim['appointment_id']}-"
+                f"{claim['operation_id']}"
             ),
             "appointment_id": str(claim["appointment_id"]),
             "patient_id": str(claim["patient_id"]),
@@ -631,7 +611,8 @@ def publish_rescheduled(event, context):
         "SlotSeatFreed",
         {
             "notification_id": (
-                f"slot-seat-freed-reschedule-{claim['appointment_id']}-{claim['attempt']}"
+                f"slot-seat-freed-reschedule-{claim['appointment_id']}-"
+                f"{claim['operation_id']}"
             ),
             "appointment_id": str(claim["appointment_id"]),
             "doctor_id": str(claim["doctor_id"]),
@@ -639,6 +620,9 @@ def publish_rescheduled(event, context):
             "slot_start_time": claim["original_slot_start_time"],
             "status": "SEAT_FREED",
         },
+    )
+    update_reschedule_operation(
+        claim["operation_id"], "APPLIED", "COMMITTED"
     )
     publish_metric("ReschedulesSucceeded")
     return {

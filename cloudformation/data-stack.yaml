@@ -218,8 +218,6 @@ Resources:
       AttributeDefinitions:
         - AttributeName: notification_id
           AttributeType: N
-        - AttributeName: appointment_id
-          AttributeType: N
         - AttributeName: delivery_status
           AttributeType: S
         - AttributeName: retry_after
@@ -230,13 +228,6 @@ Resources:
           KeyType: HASH
 
       GlobalSecondaryIndexes:
-        - IndexName: AppointmentIdIndex
-          KeySchema:
-            - AttributeName: appointment_id
-              KeyType: HASH
-          Projection:
-            ProjectionType: ALL
-
         - IndexName: DeliveryStatusRetryAfterIndex
           KeySchema:
             - AttributeName: delivery_status
@@ -245,6 +236,10 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
 
 
   AssetsBucket:
@@ -392,20 +387,6 @@ Resources:
       Type: String
       Value: "6"
 
-  RescheduleMaxAttemptsParameter:
-    Type: AWS::SSM::Parameter
-    Properties:
-      Name: !Sub "/medislot/${EnvironmentName}/RESCHEDULE_MAX_ATTEMPTS"
-      Type: String
-      Value: "2"
-
-  MaxActiveWaitlistsParameter:
-    Type: AWS::SSM::Parameter
-    Properties:
-      Name: !Sub "/medislot/${EnvironmentName}/MAX_ACTIVE_WAITLISTS"
-      Type: String
-      Value: "5"
-
   WaitlistOfferDurationMinutesParameter:
     Type: AWS::SSM::Parameter
     Properties:
@@ -518,11 +499,6 @@ Outputs:
     Value: !GetAtt RescheduleCutoffHoursParameter.Value
     Export:
       Name: !Sub "${EnvironmentName}-RescheduleCutoffHours"
-
-  RescheduleMaxAttempts:
-    Value: !GetAtt RescheduleMaxAttemptsParameter.Value
-    Export:
-      Name: !Sub "${EnvironmentName}-RescheduleMaxAttempts"
 
   WaitlistOfferDurationMinutes:
     Value: !GetAtt WaitlistOfferDurationMinutesParameter.Value

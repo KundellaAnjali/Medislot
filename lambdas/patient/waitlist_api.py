@@ -11,7 +11,6 @@ from botocore.exceptions import ClientError
 
 try:
     from .milestone6_common import (
-        get_parameter,
         parse_body,
         patient_actor,
         patient_id_for_user,
@@ -23,7 +22,6 @@ try:
     )
 except ImportError:
     from milestone6_common import (
-        get_parameter,
         parse_body,
         patient_actor,
         patient_id_for_user,
@@ -55,10 +53,6 @@ def membership_key(patient_id, slot_id):
         "slot_id": slot_id,
         "joined_at": f"MEMBERSHIP#{patient_id}",
     }
-
-
-def counter_key(patient_id):
-    return {"slot_id": 0, "joined_at": f"PATIENT#{patient_id}"}
 
 
 def query_patient_waitlists(patient_id):
@@ -115,7 +109,7 @@ IST_SLOT_TIME_PATTERN = re.compile(
 
 def join_waitlist(patient_id, body):
     required = {"doctor_id", "slot_id", "slot_start_time"}
-    allowed = required | {"consultation_type_id", "payment_method"}
+    allowed = required | {"consultation_type_id"}
     if not required.issubset(body) or set(body) - allowed:
         raise ValueError(
             "Request must include doctor_id, slot_id, and slot_start_time."
@@ -158,16 +152,6 @@ def join_waitlist(patient_id, body):
     consultation_type_id = int(
         body.get("consultation_type_id", slot["consultation_type_id"])
     )
-    payment_method = str(body.get("payment_method", "UPI")).upper()
-    if payment_method not in {
-        "CREDIT_CARD",
-        "DEBIT_CARD",
-        "UPI",
-        "NET_BANKING",
-        "WALLET",
-        "CASH",
-    }:
-        raise ValueError("payment_method is not supported.")
     waitlist_item = {
         "slot_id": slot_id,
         "joined_at": joined_at,
@@ -176,12 +160,9 @@ def join_waitlist(patient_id, body):
         "doctor_id": doctor_id,
         "slot_start_time": start_time,
         "consultation_type_id": consultation_type_id,
-        "payment_method": payment_method,
         "status": "WAITING",
     }
-    max_waitlists = get_parameter("MAX_ACTIVE_WAITLISTS")
     membership = membership_key(patient_id, slot_id)
-    patient_counter = counter_key(patient_id)
     try:
         client.transact_write_items(
             TransactItems=[
@@ -209,32 +190,6 @@ def join_waitlist(patient_id, body):
                             "attribute_not_exists(slot_id) "
                             "AND attribute_not_exists(joined_at)"
                         ),
-                    }
-                },
-                {
-                    "Update": {
-                        "TableName": WAITLIST_TABLE,
-                        "Key": {
-                            "slot_id": {"N": "0"},
-                            "joined_at": {"S": patient_counter["joined_at"]},
-                        },
-                        "UpdateExpression": (
-                            "SET active_waitlists = "
-                            "if_not_exists(active_waitlists, :zero) + :one, "
-                            "patient_id = :patient, #status = :counter"
-                        ),
-                        "ConditionExpression": (
-                            "attribute_not_exists(active_waitlists) "
-                            "OR active_waitlists < :maximum"
-                        ),
-                        "ExpressionAttributeValues": {
-                            ":zero": {"N": "0"},
-                            ":one": {"N": "1"},
-                            ":maximum": {"N": str(max_waitlists)},
-                            ":patient": {"N": str(patient_id)},
-                            ":counter": {"S": "COUNTER"},
-                        },
-                        "ExpressionAttributeNames": {"#status": "status"},
                     }
                 },
                 {
@@ -270,17 +225,6 @@ def join_waitlist(patient_id, body):
         ).get("Item")
         if existing:
             raise WaitlistError(409, "You are already waitlisted for this slot.") from error
-        count = waitlists.get_item(
-            Key={
-                "slot_id": patient_counter["slot_id"],
-                "joined_at": patient_counter["joined_at"],
-            },
-            ConsistentRead=True,
-        ).get("Item", {})
-        if int(count.get("active_waitlists", 0)) >= max_waitlists:
-            raise WaitlistError(
-                409, f"You can have at most {max_waitlists} active waitlists."
-            ) from error
         raise WaitlistError(
             409, "The slot is no longer full or has changed. Refresh availability."
         ) from error
@@ -358,7 +302,6 @@ def leave_waitlist(patient_id, waitlist_id):
     slot_id = int(entry["slot_id"])
     joined_at = entry["joined_at"]
     membership = membership_key(patient_id, slot_id)
-    patient_counter = counter_key(patient_id)
     membership_item = waitlists.get_item(
         Key=membership,
         ConsistentRead=True,
@@ -398,20 +341,6 @@ def leave_waitlist(patient_id, waitlist_id):
                         "ExpressionAttributeValues": {
                             ":waitlist": {"S": waitlist_id}
                         },
-                    }
-                },
-                {
-                    "Update": {
-                        "TableName": WAITLIST_TABLE,
-                        "Key": {
-                            "slot_id": {"N": "0"},
-                            "joined_at": {"S": patient_counter["joined_at"]},
-                        },
-                        "UpdateExpression": (
-                            "SET active_waitlists = active_waitlists - :one"
-                        ),
-                        "ConditionExpression": "active_waitlists >= :one",
-                        "ExpressionAttributeValues": {":one": {"N": "1"}},
                     }
                 },
             ]

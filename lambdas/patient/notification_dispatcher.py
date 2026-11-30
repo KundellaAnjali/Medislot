@@ -18,6 +18,7 @@ cloudwatch = boto3.client("cloudwatch")
 notifications = dynamodb.Table(os.environ["NOTIFICATIONS_TABLE_NAME"])
 topic_arn = os.environ["NOTIFICATION_TOPIC_ARN"]
 MAX_ATTEMPTS = int(os.environ.get("MAX_NOTIFICATION_ATTEMPTS", "5"))
+NOTIFICATION_RETENTION_SECONDS = 30 * 24 * 60 * 60
 LEASE_SECONDS = 120
 RETRY_BASE_SECONDS = 60
 RETRY_MAX_SECONDS = 3600
@@ -310,6 +311,7 @@ def dispatch_one(notification_ref, detail_type, detail, envelope):
         "attempt_count": 0,
         "retry_after": now,
         "created_at": now,
+        "expires_at": now + NOTIFICATION_RETENTION_SECONDS,
     }
     try:
         notifications.put_item(
@@ -372,8 +374,7 @@ def _send_notification(notification_id):
             Key={"notification_id": notification_id},
             UpdateExpression=(
                 "SET delivery_status = :sending, lease_until = :lease, "
-                "retry_after = :lease, "
-                "last_attempt_at = :now ADD attempt_count :one"
+                "retry_after = :lease ADD attempt_count :one"
             ),
             ConditionExpression=(
                 "delivery_status = :pending OR "
@@ -415,7 +416,7 @@ def _send_notification(notification_id):
             "StringValue": str(patient_id),
         }
     try:
-        result = sns.publish(
+        sns.publish(
             TopicArn=topic_arn,
             Subject=(
                 "MediSlot: "
@@ -432,13 +433,13 @@ def _send_notification(notification_id):
         Key={"notification_id": notification_id},
         UpdateExpression=(
             "SET delivery_status = :sent, sent_at = :now, "
-            "sns_message_id = :message_id REMOVE lease_until, retry_after, last_error"
+            "retry_after = :retry_after"
         ),
         ConditionExpression="delivery_status = :sending",
         ExpressionAttributeValues={
             ":sent": "SENT",
             ":now": int(time.time()),
-            ":message_id": result["MessageId"],
+            ":retry_after": int(time.time()),
             ":sending": "SENDING",
         },
     )
@@ -468,13 +469,12 @@ def _record_failure(notification_id, claim, error):
     values = {
         ":status": "FAILED_FINAL" if final else "FAILED",
         ":now": now,
-        ":error": str(error)[:1000],
         ":sending": "SENDING",
         ":retry_after": now + delay,
     }
     update_expression = (
         "SET delivery_status = :status, failed_at = :now, "
-        "last_error = :error, retry_after = :retry_after REMOVE lease_until"
+        "retry_after = :retry_after"
     )
     if final:
         values[":retry_after"] = now

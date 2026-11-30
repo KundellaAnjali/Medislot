@@ -6,21 +6,31 @@ import uuid
 from datetime import datetime
 
 import boto3
-from botocore.exceptions import BotoCoreError, ClientError
 
 try:
-    from .milestone6_common import get_parameter, patient_actor, response
+    from .appointment_repository import get_connection
+    from .milestone6_common import (
+        RescheduleLimitReached,
+        patient_actor,
+        release_reschedule_count,
+        reserve_reschedule_count,
+        response,
+    )
 except ImportError:
-    from milestone6_common import get_parameter, patient_actor, response
+    from appointment_repository import get_connection
+    from milestone6_common import (
+        RescheduleLimitReached,
+        patient_actor,
+        release_reschedule_count,
+        reserve_reschedule_count,
+        response,
+    )
 
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 stepfunctions = boto3.client("stepfunctions")
-dynamodb = boto3.resource("dynamodb")
 STATE_MACHINE_ARN = os.environ["RESCHEDULE_STATE_MACHINE_ARN"]
-IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
-idempotency_table = dynamodb.Table(IDEMPOTENCY_TABLE_NAME)
 IST_SLOT_TIME_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
 )
@@ -60,39 +70,70 @@ def lambda_handler(event, context):
             {"message": "slot_start_time must be a valid IST ISO-8601 timestamp."},
         )
     try:
-        maximum_attempts = get_parameter("RESCHEDULE_MAX_ATTEMPTS")
-        reschedule_attempts = idempotency_table.get_item(
-            Key={"idempotency_key": f"reschedule-attempts:{raw_id}"},
-            ConsistentRead=True,
-        ).get("Item", {}).get("attempts", 0)
-    except (BotoCoreError, ClientError, RuntimeError, ValueError):
+        connection = get_connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT a.appointment_id
+                    FROM appointments a
+                    JOIN patients p ON p.patient_id = a.patient_id
+                    WHERE a.appointment_id = %s AND p.user_id = %s
+                    """,
+                    (int(raw_id), user_id),
+                )
+                appointment = cursor.fetchone()
+        finally:
+            connection.close()
+    except Exception:
         logger.exception(
-            "Could not check reschedule limit: appointment_id=%s", raw_id
+            "Could not verify appointment ownership: appointment_id=%s user_id=%s",
+            raw_id,
+            user_id,
         )
-        return response(
-            503,
-            {"message": "Could not verify the reschedule limit. Please try again."},
-        )
-    if int(reschedule_attempts) >= maximum_attempts:
+        return response(503, {"message": "Could not verify appointment ownership."})
+    if not appointment:
+        return response(404, {"message": "Appointment was not found."})
+    operation_id = uuid.uuid4().hex
+    try:
+        reserve_reschedule_count(int(raw_id), operation_id)
+    except RescheduleLimitReached:
         return response(
             409,
             {
                 "message": (
-                    "You have reached the limit of "
-                    f"{maximum_attempts} reschedule attempts for this appointment. "
-                    "You cannot reschedule it again."
+                    "You have completed the maximum of 2 reschedules for this appointment."
                 )
             },
+        )
+    except Exception:
+        logger.exception(
+            "Could not reserve reschedule count: appointment_id=%s user_id=%s",
+            raw_id,
+            user_id,
+        )
+        try:
+            release_reschedule_count(int(raw_id), operation_id)
+        except Exception:
+            logger.exception(
+                "Could not release uncertain reschedule reservation: "
+                "appointment_id=%s operation_id=%s",
+                raw_id,
+                operation_id,
+            )
+        return response(
+            503, {"message": "Could not reserve reschedule eligibility."}
         )
     try:
         execution = stepfunctions.start_execution(
             stateMachineArn=STATE_MACHINE_ARN,
-            name=f"reschedule-{raw_id}-{uuid.uuid4().hex[:20]}",
+            name=f"reschedule-{raw_id}-{operation_id[:20]}",
             input=json.dumps(
                 {
                     "user_id": user_id,
                     "appointment_id": int(raw_id),
                     "target_slot_start_time": body["slot_start_time"],
+                    "operation_id": operation_id,
                 }
             ),
         )
@@ -100,6 +141,15 @@ def lambda_handler(event, context):
         logger.exception(
             "Could not start reschedule execution: appointment_id=%s", raw_id
         )
+        try:
+            release_reschedule_count(int(raw_id), operation_id)
+        except Exception:
+            logger.exception(
+                "Could not release reschedule count after start failure: "
+                "appointment_id=%s operation_id=%s",
+                raw_id,
+                operation_id,
+            )
         return response(503, {"message": "Could not start the reschedule workflow."})
     return response(
         202,

@@ -185,7 +185,6 @@ Resources:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           RESCHEDULE_STATE_MACHINE_ARN: !GetAtt AppointmentRescheduleStateMachine.Arn
-          IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
