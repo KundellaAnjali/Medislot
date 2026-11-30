@@ -274,10 +274,12 @@ def patient_has_active_booking(patient_id, doctor_id, slot_id):
 
 
 def list_waitlists(patient_id):
+    now = india_now()
     entries = [
         item
         for item in query_patient_waitlists(patient_id)
         if item.get("status") in {"WAITING", "OFFERED"}
+        and datetime.fromisoformat(slot_key(item["slot_start_time"])) > now
     ]
     return {"waitlists": entries}
 

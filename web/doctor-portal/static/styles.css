@@ -642,6 +642,8 @@ input:focus, select:focus {
   border-color: #a9cec2;
   box-shadow: 0 14px 30px rgb(22 55 46 / 10%);
 }
+.availability-day[hidden],
+.availability-slot-card[hidden] { display: none; }
 .availability-slot-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .availability-slot h2, .availability-slot h3 { font-size: 16px; }
 .consultation-badge { padding: 7px 10px; border-radius: 999px; color: #24654f; background: #eaf6ed; font-size: 11px; font-weight: 700; }

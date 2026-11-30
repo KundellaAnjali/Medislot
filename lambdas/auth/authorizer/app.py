@@ -149,14 +149,18 @@ def lambda_handler(event, context):
     except ExpiredSignatureError:
         publish_auth_metric("TokenValidationRejections")
 
-        logger.error(
+        logger.info(
             json.dumps(
                 {
                     "event": "TokenExpired"
                 }
             )
         )
-        raise Exception("Unauthorized")
+        return generate_policy(
+            "anonymous",
+            "Deny",
+            event["methodArn"]
+        )
 
     except InvalidTokenError:
         publish_auth_metric("TokenValidationRejections")

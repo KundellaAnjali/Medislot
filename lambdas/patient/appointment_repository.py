@@ -333,6 +333,20 @@ class AppointmentRepository:
                         raise AppointmentRepositoryError(
                             404, "Appointment was not found."
                         )
+                    appointment_time = selected["slot_start_time"]
+                    if (
+                        selected["status"] == "BOOKED"
+                        and appointment_time is not None
+                    ):
+                        if appointment_time.tzinfo is None:
+                            appointment_time = appointment_time.replace(
+                                tzinfo=INDIA_TIMEZONE
+                            )
+                        if appointment_time <= now:
+                            raise AppointmentRepositoryError(
+                                409,
+                                "Appointments cannot be cancelled after they have started.",
+                            )
                     cursor.execute(
                         "SELECT doctor_id FROM doctors WHERE doctor_id = %s FOR UPDATE",
                         (selected["doctor_id"],),
@@ -644,7 +658,8 @@ class AppointmentRepository:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT appointment_id, patient_id, doctor_id,
+                    SELECT appointment_id, patient_id, doctor_id, slot_id,
+                           consultation_type_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS appointment_datetime,
                            COALESCE(status, 'BOOKED') AS status
@@ -678,15 +693,32 @@ class AppointmentRepository:
                         409, "Only a booked appointment can be marked as a no-show."
                     )
 
+                cursor.execute(
+                    """
+                    SELECT duration_minutes
+                    FROM consultation_types
+                    WHERE consultation_type_id = %s
+                    """,
+                    (appointment["consultation_type_id"],),
+                )
+                consultation = cursor.fetchone()
+                if not consultation or consultation["duration_minutes"] is None:
+                    raise AppointmentRepositoryError(
+                        409, "Appointment duration could not be determined."
+                    )
+
                 appointment_datetime = appointment["appointment_datetime"]
                 if appointment_datetime.tzinfo is None:
                     appointment_datetime = appointment_datetime.replace(
                         tzinfo=INDIA_TIMEZONE
                     )
-                if appointment_datetime > now:
+                appointment_end = appointment_datetime + timedelta(
+                    minutes=int(consultation["duration_minutes"])
+                )
+                if appointment_end > now:
                     raise AppointmentRepositoryError(
                         409,
-                        "An appointment cannot be marked as a no-show before it starts.",
+                        "An appointment cannot be marked as a no-show before it ends.",
                     )
 
                 cursor.execute(

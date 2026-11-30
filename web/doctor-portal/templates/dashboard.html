@@ -390,21 +390,25 @@
                             <button class="button secondary" type="button" data-open-doctor-complete>Mark Completed</button>
                           </form>
                         {% endif %}
-                        <form method="post" action="{{ url_for('mark_doctor_appointment_no_show', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-no-show-form" data-doctor-appointment-no-show-form>
-                          <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
-                          <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
-                          <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
-                          <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
-                          <button class="button secondary" type="button" data-open-doctor-no-show>Mark No Show</button>
-                        </form>
-                        <form method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-cancel-form" data-doctor-appointment-cancel-form>
-                          <input type="hidden" name="cancel_scope" value="single_appointment">
-                          <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
-                          <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
-                          <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
-                          <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
-                          <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Appointment</button>
-                        </form>
+                        {% if appointment.is_ended %}
+                          <form method="post" action="{{ url_for('mark_doctor_appointment_no_show', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-no-show-form" data-doctor-appointment-no-show-form>
+                            <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
+                            <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
+                            <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
+                            <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
+                            <button class="button secondary" type="button" data-open-doctor-no-show>Mark No Show</button>
+                          </form>
+                        {% endif %}
+                        {% if not appointment.is_past %}
+                          <form method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-cancel-form" data-doctor-appointment-cancel-form>
+                            <input type="hidden" name="cancel_scope" value="single_appointment">
+                            <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
+                            <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
+                            <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
+                            <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
+                            <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Appointment</button>
+                          </form>
+                        {% endif %}
                       {% endif %}
                     </div>
                   </article>
