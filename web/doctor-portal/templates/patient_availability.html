@@ -6,15 +6,26 @@
   <title>MediSlot | Doctor availability</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body class="patient-page">
-  <header class="patient-topbar">
-    <a class="wordmark" href="{{ url_for('patient_dashboard') }}">MediSlot<span>.</span></a>
-    <form method="post" action="{{ url_for('logout') }}">
-      <button class="button secondary" type="submit">Logout</button>
-    </form>
-  </header>
-  <main class="patient-content">
-    <a class="button secondary availability-back-link" href="{{ url_for('patient_dashboard') }}">Previous</a>
+<body class="patient-page patient-dashboard-page">
+  <aside class="patient-sidebar">
+    <a class="sidebar-brand" href="{{ url_for('patient_dashboard') }}">MediSlot<span>.</span></a>
+    <p class="sidebar-caption">PATIENT PORTAL</p>
+    <nav class="patient-sidebar-nav" aria-label="Patient navigation">
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard') }}"><span aria-hidden="true">&#9638;</span>Dashboard</a>
+      <a class="patient-sidebar-link is-active" href="{{ url_for('patient_dashboard', view='doctor-search-view') }}" aria-current="page"><span aria-hidden="true">&#9906;</span>Search doctors</a>
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-appointments-view') }}"><span aria-hidden="true">&#9776;</span>Appointments</a>
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-waitlists-view') }}"><span aria-hidden="true">&#9829;</span>Waitlists</a>
+    </nav>
+    <div class="patient-sidebar-bottom">
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-profile-view') }}"><span aria-hidden="true">&#9679;</span>Profile</a>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button class="patient-sidebar-link logout-link" type="submit"><span aria-hidden="true">&#8618;</span>Logout</button>
+      </form>
+    </div>
+  </aside>
+  <main class="patient-content patient-main">
+    <div class="patient-main-content">
+    <a class="button secondary availability-back-link" href="{{ url_for('patient_dashboard', view='doctor-search-view') }}">Back to doctor search</a>
     <section class="availability-hero">
       <h1>Choose a time that works for you.</h1>
     </section>
@@ -44,6 +55,13 @@
             {% endfor %}
           </select>
         </label>
+        <label for="availability-slot-status">Slot status
+          <select id="availability-slot-status" name="availability_status">
+            <option value="">All slots</option>
+            <option value="available" {{ 'selected' if selected_availability_status == 'available' else '' }}>Available</option>
+            <option value="unavailable" {{ 'selected' if selected_availability_status == 'unavailable' else '' }}>Not available</option>
+          </select>
+        </label>
         <button class="button primary" type="submit">Show availability</button>
       </form>
 
@@ -52,9 +70,9 @@
       {% elif availability is not none %}
         <p class="doctor-search-count">
           {% if availability_total %}
-            Showing {{ (availability_page - 1) * availability_page_size + 1 }}–{{ [(availability_page * availability_page_size), availability_total]|min }} of {{ availability_total }} slots
+            <span id="availability-slot-count">Showing {{ availability|length }} slots on this page</span>
           {% else %}
-            0 slots listed
+            <span id="availability-slot-count">0 slots on this page</span>
           {% endif %}
         </p>
         {% if availability %}
@@ -65,7 +83,7 @@
                 <h2 class="availability-day-heading" id="availability-day-{{ loop.index }}">{{ day.date[8:10] }}-{{ day.date[5:7] }}-{{ day.date[:4] }}</h2>
                 <div class="availability-results">
                 {% for slot in day.slots %}
-                  <article class="availability-slot availability-slot-card" data-slot-start="{{ slot.start_time }}" data-slot-end="{{ slot.end_time }}">
+                  <article class="availability-slot availability-slot-card" data-slot-start="{{ slot.start_time }}" data-slot-end="{{ slot.end_time }}" data-slot-status="{{ 'unavailable' if slot.is_full or slot.available_seats <= 0 else 'available' }}">
                     <div class="availability-slot-heading">
                       <h3>{{ slot.consultation_type or 'Consultation' }}</h3>
                       <span class="consultation-badge">{{ 'Booked' if slot.is_full or slot.available_seats <= 0 else slot.available_seats ~ ' seat' ~ ('' if slot.available_seats == 1 else 's') ~ ' available' }}</span>
@@ -83,6 +101,7 @@
                         <input type="hidden" name="end_date" value="{{ end_date }}">
                         <input type="hidden" name="page" value="{{ availability_page }}">
                         <input type="hidden" name="consultation_type" value="{{ selected_consultation_type }}">
+                        <input type="hidden" name="availability_status" value="{{ selected_availability_status }}">
                         <button class="button primary" type="submit" {% if slot.is_full or slot.available_seats <= 0 %}disabled{% endif %}>{{ 'Slot unavailable' if slot.is_full or slot.available_seats <= 0 else 'Reschedule to this time' }}</button>
                       </form>
                     {% else %}
@@ -93,6 +112,7 @@
                       <input type="hidden" name="end_date" value="{{ end_date }}">
                       <input type="hidden" name="page" value="{{ availability_page }}">
                       <input type="hidden" name="consultation_type" value="{{ selected_consultation_type }}">
+                      <input type="hidden" name="availability_status" value="{{ selected_availability_status }}">
                       <input type="hidden" name="idempotency_key" value="{{ idempotency_keys[slot.start_time] }}">
                       {% if slot.available_seats > 0 %}
                         <label for="payment-method-{{ day_loop.index }}-{{ loop.index }}">Payment method
@@ -108,6 +128,10 @@
                     {% if slot.is_full or slot.available_seats <= 0 %}
                       {% if slot.patient_has_active_booking %}
                         <p class="waitlist-already-booked" role="status">You already have this appointment.</p>
+                      {% elif not waitlist_status_available %}
+                        <p class="waitlist-already-booked" role="status">Waitlist status could not be checked. Refresh availability before joining.</p>
+                      {% elif (doctor_id|int, slot.slot_id|int) in waitlisted_slots %}
+                        <p class="waitlist-already-booked" role="status">Already in waitlist.</p>
                       {% else %}
                         <form method="post" action="{{ url_for('join_patient_waitlist') }}" class="waitlist-join-form">
                           <input type="hidden" name="doctor_id" value="{{ doctor_id }}">
@@ -118,6 +142,7 @@
                           <input type="hidden" name="end_date" value="{{ end_date }}">
                           <input type="hidden" name="page" value="{{ availability_page }}">
                           <input type="hidden" name="consultation_type" value="{{ selected_consultation_type }}">
+                          <input type="hidden" name="availability_status" value="{{ selected_availability_status }}">
                           <button class="button secondary" type="submit">Join waitlist</button>
                         </form>
                       {% endif %}
@@ -129,27 +154,30 @@
               </section>
             {% endfor %}
           </div>
-          <p id="availability-no-future-slots" class="doctor-search-empty" hidden>No available slots were found in this date range.</p>
+          <p id="availability-no-future-slots" class="doctor-search-empty" hidden>No slots matched your filters in this date range.</p>
         {% else %}
-          <p class="doctor-search-empty">No available slots were found in this date range.</p>
+          <p class="doctor-search-empty">No slots matched your filters in this date range.</p>
         {% endif %}
         {% if availability_total_pages > 1 %}
           <nav class="doctor-search-pagination availability-pagination" aria-label="Availability pages">
           {% if availability_page > 1 %}
-            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page - 1, consultation_type=selected_consultation_type) }}">Previous</a>
+            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page - 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status) }}">Previous</a>
           {% endif %}
           <span>Page {{ availability_page }} of {{ availability_total_pages }}</span>
           {% if availability_page < availability_total_pages %}
-            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page + 1, consultation_type=selected_consultation_type) }}">Next</a>
+            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page + 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status) }}">Next</a>
           {% endif %}
           </nav>
         {% endif %}
       {% endif %}
     </section>
+    </div>
   </main>
   <script>
     const availabilityDays = document.getElementById("availability-days");
     if (availabilityDays) {
+      const statusFilter = document.getElementById("availability-slot-status");
+      const slotCount = document.getElementById("availability-slot-count");
       const indiaDateFormatter = new Intl.DateTimeFormat(undefined, {
         year: "numeric",
         month: "2-digit",
@@ -178,6 +206,7 @@
         const cards = [...availabilityDays.querySelectorAll(".availability-slot-card")];
         const groups = new Map();
         const now = Date.now();
+        let visibleCount = 0;
 
         cards.forEach(card => {
           const start = new Date(card.dataset.slotStart);
@@ -195,6 +224,9 @@
           });
 
           const key = dateKey(start);
+          const matchesStatus = !statusFilter.value || card.dataset.slotStatus === statusFilter.value;
+          card.hidden = !matchesStatus;
+          if (matchesStatus) visibleCount += 1;
           if (!groups.has(key)) {
             const section = document.createElement("section");
             const heading = document.createElement("h2");
@@ -209,14 +241,21 @@
           groups.get(key).querySelector(".availability-results").append(card);
         });
 
+        groups.forEach(section => {
+          section.hidden = !section.querySelector(".availability-slot-card:not([hidden])");
+        });
         availabilityDays.replaceChildren(...groups.values());
         const emptyMessage = document.getElementById("availability-no-future-slots");
         if (emptyMessage) {
-          emptyMessage.hidden = groups.size > 0;
+          emptyMessage.hidden = visibleCount > 0;
+        }
+        if (slotCount) {
+          slotCount.textContent = `${visibleCount} slots shown on this page`;
         }
       };
 
       refreshAvailability();
+      statusFilter.addEventListener("change", refreshAvailability);
       window.setInterval(refreshAvailability, 15000);
     }
 

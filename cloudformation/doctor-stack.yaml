@@ -199,89 +199,6 @@ Resources:
         RoleArn:
           Fn::ImportValue: !Sub "${EnvironmentName}-SlotMaterializerScheduleRoleArn"
 
-  DoctorPortalInstance:
-    Type: AWS::EC2::Instance
-    Properties:
-      KeyName: !Ref KeyPairName
-      ImageId: !Sub "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
-      InstanceType: t3.micro
-      IamInstanceProfile:
-        Fn::ImportValue: !Sub "${EnvironmentName}-DoctorPortalInstanceProfileName"
-      SubnetId:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PublicSubnetId"
-      SecurityGroupIds:
-        - Fn::ImportValue: !Sub "${EnvironmentName}-DoctorPortalSecurityGroupId"
-      MetadataOptions:
-        HttpTokens: required
-        HttpEndpoint: enabled
-      UserData:
-        Fn::Base64:
-          Fn::Sub:
-            - |
-              #!/bin/bash
-              set -euxo pipefail
-              if command -v dnf >/dev/null 2>&1; then
-                dnf upgrade -y
-                dnf install -y python3 python3-pip nginx unzip mariadb105
-              elif command -v apt-get >/dev/null 2>&1; then
-                apt-get update
-                DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
-                DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-pip python3-venv nginx unzip mysql-client
-              else
-                echo "Unsupported operating system package manager" >&2
-                exit 1
-              fi
-              mkdir -p /opt/medislot /etc/medislot /var/lib/medislot/sessions
-              aws s3 cp "s3://${AssetsBucket}/${WebAppArtifactKey}" /tmp/doctor-portal.zip
-              mkdir -p /opt/medislot/doctor-portal
-              unzip -o /tmp/doctor-portal.zip -d /opt/medislot/doctor-portal
-              python3 -m venv /opt/medislot/venv
-              /opt/medislot/venv/bin/pip install --no-cache-dir -r /opt/medislot/doctor-portal/requirements.txt
-              openssl rand -hex 32 > /etc/medislot/flask-secret
-              chown -R ec2-user:ec2-user /opt/medislot /var/lib/medislot
-              chown ec2-user:ec2-user /etc/medislot/flask-secret
-              chmod 600 /etc/medislot/flask-secret
-              cat > /etc/systemd/system/medislot-doctor-portal.service <<'EOF'
-              [Unit]
-              Description=MediSlot Doctor Portal
-              After=network-online.target
-              Wants=network-online.target
-
-              [Service]
-              User=ec2-user
-              WorkingDirectory=/opt/medislot/doctor-portal
-              Environment=MEDISLOT_API_BASE_URL=${ApiUrl}
-              Environment=SESSION_FILE_DIR=/var/lib/medislot/sessions
-              ExecStart=/bin/bash -c 'export FLASK_SECRET_KEY="$(cat /etc/medislot/flask-secret)"; exec /opt/medislot/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 app:app'
-              Restart=always
-
-              [Install]
-              WantedBy=multi-user.target
-              EOF
-              cat > /etc/nginx/conf.d/medislot-doctor-portal.conf <<'EOF'
-              server {
-                  listen 80 default_server;
-                  server_name _;
-                  client_max_body_size 10m;
-                  location / {
-                      proxy_pass http://127.0.0.1:8000;
-                      proxy_set_header Host $host;
-                      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                      proxy_set_header X-Forwarded-Proto $scheme;
-                  }
-              }
-              EOF
-              systemctl daemon-reload
-              systemctl enable --now medislot-doctor-portal nginx
-            - AssetsBucket:
-                Fn::ImportValue: !Sub "${EnvironmentName}-AssetsBucket"
-              ApiUrl:
-                Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiUrl"
-              WebAppArtifactKey: !Ref WebAppArtifactKey
-      Tags:
-        - Key: Name
-          Value: !Sub "${EnvironmentName}-medislot-doctor-portal"
-
 Outputs:
   DoctorsResourceId:
     Value: !Ref DoctorsResource
@@ -291,5 +208,3 @@ Outputs:
     Value: !Ref DoctorApiFunction
   SlotMaterializerFunctionName:
     Value: !Ref SlotMaterializerFunction
-  DoctorPortalUrl:
-    Value: !Sub "http://${DoctorPortalInstance.PublicIp}"

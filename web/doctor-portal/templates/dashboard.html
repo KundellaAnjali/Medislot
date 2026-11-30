@@ -91,6 +91,7 @@
 
       <section class="dashboard-view" id="availability-view" data-view hidden>
         <div class="view-heading"><div><p class="eyebrow">Recurring weekly</p><h1>Availability</h1></div>{% if profile.is_verified %}<button class="button primary" type="button" id="add-pattern">+ Add availability</button>{% endif %}</div>
+        <p class="notice error availability-toast" id="availability-toast" role="alert" aria-live="assertive" hidden></p>
         <section class="dashboard-panel">
           <form method="post" action="{{ url_for('save_availability') }}" id="availability-form">
             <fieldset class="configuration-controls" {{ 'disabled' if not profile.is_verified else '' }}>
@@ -954,7 +955,18 @@
     const patternList = document.getElementById('pattern-list');
     const weekdays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
     const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    let availabilityToastTimeout;
     document.getElementById('add-pattern')?.addEventListener('click', () => {
+      if (!activeConsultations.length) {
+        const toast = document.getElementById('availability-toast');
+        toast.textContent = 'First choose a consulting type.';
+        toast.hidden = false;
+        window.clearTimeout(availabilityToastTimeout);
+        availabilityToastTimeout = window.setTimeout(() => {
+          toast.hidden = true;
+        }, 3000);
+        return;
+      }
       const row = document.createElement('div');
       row.className = 'pattern-row';
       row.dataset.saved = 'false';

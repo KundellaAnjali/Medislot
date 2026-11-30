@@ -1,0 +1,192 @@
+name: Migrate Doctor Portal To Monitoring Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Create a refactor preview first, then execute it after review
+        type: choice
+        required: true
+        options:
+          - plan
+          - execute
+      stack_refactor_id:
+        description: Required only for execute; use the ID produced by plan
+        type: string
+        required: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Load environment
+        run: |
+          ENVIRONMENT=$(jq -r '.[] | select(.ParameterKey=="EnvironmentName") | .ParameterValue' parameters/monitoring-parameters.json)
+          echo "ENVIRONMENT=$ENVIRONMENT" >> "$GITHUB_ENV"
+
+      - name: Create refactor preview
+        if: inputs.operation == 'plan'
+        run: |
+          DOCTOR_STACK="${ENVIRONMENT}-medislot-doctor-stack"
+          MONITORING_STACK="${ENVIRONMENT}-medislot-monitoring-stack"
+
+          aws cloudformation describe-stacks \
+            --stack-name "$MONITORING_STACK" \
+            --region ${{ secrets.AWS_REGION }} >/dev/null
+          if ! aws cloudformation describe-stack-resource \
+            --stack-name "$DOCTOR_STACK" \
+            --logical-resource-id DoctorPortalInstance \
+            --region ${{ secrets.AWS_REGION }} >/dev/null 2>&1; then
+            if aws cloudformation describe-stack-resource \
+              --stack-name "$MONITORING_STACK" \
+              --logical-resource-id DoctorPortalInstance \
+              --region ${{ secrets.AWS_REGION }} >/dev/null 2>&1; then
+              echo "The monitoring stack already owns DoctorPortalInstance; no migration is needed."
+              exit 0
+            fi
+            echo "No DoctorPortalInstance was found in the doctor stack to migrate." >&2
+            exit 1
+          fi
+          if aws cloudformation describe-stack-resource \
+            --stack-name "$MONITORING_STACK" \
+            --logical-resource-id DoctorPortalInstance \
+            --region ${{ secrets.AWS_REGION }} >/dev/null 2>&1; then
+            echo "Both stacks report DoctorPortalInstance. Refusing to create a migration plan." >&2
+            exit 1
+          fi
+
+          KEY_PAIR_NAME=$(aws cloudformation describe-stacks \
+            --stack-name "$DOCTOR_STACK" \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "Stacks[0].Parameters[?ParameterKey=='KeyPairName'].ParameterValue | [0]" \
+            --output text)
+          ARTIFACT_KEY=$(aws cloudformation describe-stacks \
+            --stack-name "$DOCTOR_STACK" \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "Stacks[0].Parameters[?ParameterKey=='WebAppArtifactKey'].ParameterValue | [0]" \
+            --output text)
+          if [ "$KEY_PAIR_NAME" = "None" ]; then KEY_PAIR_NAME="kkey"; fi
+          if [ "$ARTIFACT_KEY" = "None" ]; then ARTIFACT_KEY="doctor-portal/doctor-portal.zip"; fi
+          if [ "$KEY_PAIR_NAME" != "kkey" ] || [ "$ARTIFACT_KEY" != "doctor-portal/doctor-portal.zip" ]; then
+            echo "The existing portal instance uses non-default KeyPairName or WebAppArtifactKey values." >&2
+            echo "Update the monitoring template values to match before creating a refactor plan." >&2
+            exit 1
+          fi
+
+          jq -n \
+            --arg doctor "$DOCTOR_STACK" \
+            --arg monitoring "$MONITORING_STACK" \
+            --rawfile doctor_template cloudformation/doctor-stack.yaml \
+            --rawfile monitoring_template cloudformation/monitoring-stack.yaml \
+            '{
+              Description: "Move the existing doctor portal EC2 instance to the monitoring stack",
+              StackDefinitions: [
+                {StackName: $doctor, TemplateBody: $doctor_template},
+                {StackName: $monitoring, TemplateBody: $monitoring_template}
+              ],
+              ResourceMappings: [
+                {
+                  Source: {StackName: $doctor, LogicalResourceId: "DoctorPortalInstance"},
+                  Destination: {StackName: $monitoring, LogicalResourceId: "DoctorPortalInstance"}
+                }
+              ]
+            }' > /tmp/doctor-portal-refactor.json
+
+          REFACTOR_ID=$(aws cloudformation create-stack-refactor \
+            --cli-input-json file:///tmp/doctor-portal-refactor.json \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "StackRefactorId" \
+            --output text)
+          for attempt in $(seq 1 60); do
+            STATUS=$(aws cloudformation describe-stack-refactor \
+              --stack-refactor-id "$REFACTOR_ID" \
+              --region ${{ secrets.AWS_REGION }} \
+              --query "Status" \
+              --output text)
+            echo "Stack refactor plan status: $STATUS"
+            case "$STATUS" in
+              CREATE_COMPLETE) break ;;
+              CREATE_FAILED|DELETE_COMPLETE|DELETE_FAILED)
+                echo "CloudFormation could not create the refactor plan: $STATUS" >&2
+                exit 1
+                ;;
+            esac
+            if [ "$attempt" -eq 60 ]; then
+              echo "Timed out waiting for the stack refactor plan." >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "Stack refactor ID: $REFACTOR_ID"
+          echo "Review the refactor actions below. Do not execute if any action replaces or deletes the EC2 instance."
+          aws cloudformation list-stack-refactor-actions \
+            --stack-refactor-id "$REFACTOR_ID" \
+            --region ${{ secrets.AWS_REGION }} \
+            --output table
+          {
+            echo "### Doctor portal stack-refactor preview"
+            echo
+            echo "Refactor ID: \`$REFACTOR_ID\`"
+            echo
+            echo "Review the actions in this job log. Execute only if CloudFormation shows the existing EC2 instance moving between stacks without replacement."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Execute reviewed refactor
+        if: inputs.operation == 'execute'
+        env:
+          STACK_REFACTOR_ID: ${{ inputs.stack_refactor_id }}
+        run: |
+          if [ -z "$STACK_REFACTOR_ID" ]; then
+            echo "Provide the StackRefactorId from a reviewed plan run." >&2
+            exit 1
+          fi
+
+          STATUS=$(aws cloudformation describe-stack-refactor \
+            --stack-refactor-id "$STACK_REFACTOR_ID" \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "Status" \
+            --output text)
+          EXECUTION_STATUS=$(aws cloudformation describe-stack-refactor \
+            --stack-refactor-id "$STACK_REFACTOR_ID" \
+            --region ${{ secrets.AWS_REGION }} \
+            --query "ExecutionStatus" \
+            --output text)
+          if [ "$STATUS" != "CREATE_COMPLETE" ] || [ "$EXECUTION_STATUS" != "AVAILABLE" ]; then
+            echo "Refactor $STACK_REFACTOR_ID is not ready to execute (status: $STATUS, execution status: $EXECUTION_STATUS)." >&2
+            exit 1
+          fi
+
+          aws cloudformation execute-stack-refactor \
+            --stack-refactor-id "$STACK_REFACTOR_ID" \
+            --region ${{ secrets.AWS_REGION }}
+
+          for attempt in $(seq 1 60); do
+            EXECUTION_STATUS=$(aws cloudformation describe-stack-refactor \
+              --stack-refactor-id "$STACK_REFACTOR_ID" \
+              --region ${{ secrets.AWS_REGION }} \
+              --query "ExecutionStatus" \
+              --output text)
+            echo "Stack refactor status: $EXECUTION_STATUS"
+            case "$EXECUTION_STATUS" in
+              EXECUTE_COMPLETE) exit 0 ;;
+              EXECUTE_FAILED|ROLLBACK_COMPLETE|ROLLBACK_FAILED)
+                echo "CloudFormation stack refactor failed: $EXECUTION_STATUS" >&2
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+
+          echo "Timed out waiting for CloudFormation stack refactor to complete." >&2
+          exit 1

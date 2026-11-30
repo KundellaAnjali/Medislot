@@ -13,6 +13,23 @@ Parameters:
 
 Resources:
 
+  PortalStackRefactorDeploymentPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub "${EnvironmentName}-portal-stack-refactor-deployment"
+      Roles:
+        - !Ref DeploymentRoleName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - cloudformation:CreateStackRefactor
+              - cloudformation:DescribeStackRefactor
+              - cloudformation:ExecuteStackRefactor
+              - cloudformation:ListStackRefactorActions
+            Resource: "*"
+
   AppointmentNotificationQueueDeploymentPolicy:
     Type: AWS::IAM::Policy
     Properties:

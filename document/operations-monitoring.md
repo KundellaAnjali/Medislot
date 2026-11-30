@@ -2,8 +2,24 @@
 
 The CloudWatch dashboard and alarms are managed by
 `cloudformation/monitoring-stack.yaml` and deployed automatically after the
-patient stack by `.github/workflows/deploy.yaml`. The dashboard is named
-`medislot-operations`; the stack also exports the SNS alarm topic ARN.
+patient stack by `.github/workflows/deploy.yaml`. The doctor portal EC2
+instance is also managed by this stack. The dashboard is named
+`medislot-operations`; the stack also exports the SNS alarm topic ARN and
+provides the `DoctorPortalUrl` output.
+
+For environments that already have `DoctorPortalInstance` in the doctor stack,
+push the changes and let the regular deployment apply the IAM permissions; it
+will stop safely before updating the doctor stack. Then run the **Migrate
+Doctor Portal To Monitoring Stack** workflow. First select `plan` and review
+the CloudFormation refactor actions. Continue only if the preview moves the
+existing instance without replacing or deleting it. Then select `execute` and
+provide the reviewed refactor ID. Rerun the regular deployment after the
+migration. The normal deployment workflow blocks doctor-stack updates while
+the instance remains in the doctor stack, preventing accidental termination.
+New environments create the instance directly in the monitoring stack.
+Deleting the monitoring stack also deletes the portal EC2 instance, including
+its public IP and instance-local session files/Flask secret. Redeploying the
+stack creates a new instance and URL.
 
 Lambda functions in the auth, doctor, and patient stacks use CloudWatch JSON
 log format. Application metrics are published in the `medislot` namespace.

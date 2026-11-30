@@ -134,6 +134,7 @@ input:focus, select:focus { outline: 2px solid #9bd1c4; outline-offset: 1px; bor
 .blackout-list form { margin: 0; }
 .compact-empty { min-height: 60px; }
 .notice { margin: 0 0 16px; padding: 10px 12px; border-radius: 3px; font-size: 12px; }
+.availability-toast { position: fixed; top: 24px; right: 24px; z-index: 1000; margin: 0; box-shadow: 0 8px 24px rgba(27, 55, 60, .16); }
 .notice.is-dismissing { opacity: 0; transform: translateY(-4px); transition: opacity 200ms ease, transform 200ms ease; }
 .notice.success { background: #e8f4eb; color: #2e7148; }
 .notice.error { background: #faece8; color: #a64b37; }
@@ -1885,7 +1886,7 @@ input:focus, select:focus {
 
 .consultation-create-fields {
   display: grid;
-  grid-template-columns: minmax(190px, 1.4fr) minmax(130px, .75fr) minmax(145px, .8fr) auto;
+  grid-template-columns: minmax(190px, 1.4fr) minmax(180px, .75fr) minmax(145px, .8fr) auto;
   align-items: end;
   gap: 14px;
 }

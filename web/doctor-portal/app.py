@@ -848,7 +848,12 @@ def patient_api_error(error, view="patient-dashboard-view"):
 
 
 def redirect_to_patient_availability(
-    doctor_id, start_date="", end_date="", page=1, consultation_type=""
+    doctor_id,
+    start_date="",
+    end_date="",
+    page=1,
+    consultation_type="",
+    availability_status="",
 ):
     return redirect(
         url_for(
@@ -860,6 +865,11 @@ def redirect_to_patient_availability(
             **(
                 {"consultation_type": consultation_type}
                 if consultation_type
+                else {}
+            ),
+            **(
+                {"availability_status": availability_status}
+                if availability_status
                 else {}
             ),
         )
@@ -942,6 +952,11 @@ def patient_doctor_availability(doctor_id):
     availability_total = 0
     availability_total_pages = 0
     consultation_type = request.args.get("consultation_type", "").strip()
+    availability_status = request.args.get("availability_status", "").strip()
+    if availability_status not in {"available", "unavailable"}:
+        availability_status = ""
+    waitlisted_slots = set()
+    waitlist_status_available = True
     reschedule_appointment_id = request.args.get(
         "reschedule_appointment_id", type=int
     )
@@ -1026,6 +1041,44 @@ def patient_doctor_availability(doctor_id):
         error_message = str(error)
         status_code = error.status_code if error.status_code >= 400 else 502
 
+    if (
+        reschedule_appointment_id is None
+        and any(
+            slot.get("is_full")
+            or int(slot.get("available_seats") or 0) <= 0
+            for slot in availability or []
+        )
+    ):
+        try:
+            waitlist_result = api_request("GET", "/waitlists")
+            if not isinstance(waitlist_result, dict) or not isinstance(
+                waitlist_result.get("waitlists"), list
+            ):
+                raise ApiError("Waitlist API returned an invalid response.")
+            for item in waitlist_result["waitlists"]:
+                if not isinstance(item, dict):
+                    raise ApiError("Waitlist API returned an invalid response.")
+                if item.get("status") not in {"WAITING", "OFFERED"}:
+                    continue
+                try:
+                    waitlisted_slots.add(
+                        (int(item["doctor_id"]), int(item["slot_id"]))
+                    )
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ApiError(
+                        "Waitlist API returned an invalid response."
+                    ) from error
+        except ApiError as error:
+            if error.status_code in {401, 403}:
+                return patient_api_error(error)
+            app.logger.warning(
+                "Could not load patient waitlists for availability: "
+                "doctor_id=%s status=%s",
+                doctor_id,
+                error.status_code,
+            )
+            waitlist_status_available = False
+
     availability_by_date = []
     if availability:
         slots_by_date = {}
@@ -1054,6 +1107,7 @@ def patient_doctor_availability(doctor_id):
         end_date=end_date,
         consultation_types=consultation_types,
         selected_consultation_type=consultation_type,
+        selected_availability_status=availability_status,
         availability=availability,
         availability_by_date=availability_by_date,
         availability_page=page,
@@ -1061,6 +1115,8 @@ def patient_doctor_availability(doctor_id):
         availability_total=availability_total,
         availability_total_pages=availability_total_pages,
         idempotency_keys=idempotency_keys,
+        waitlisted_slots=waitlisted_slots,
+        waitlist_status_available=waitlist_status_available,
         reschedule_appointment_id=reschedule_appointment_id,
         error_message=error_message,
     ), status_code
@@ -1075,6 +1131,7 @@ def book_appointment():
     end_date = request.form.get("end_date", "").strip()
     availability_page = max(request.form.get("page", 1, type=int) or 1, 1)
     consultation_type = request.form.get("consultation_type", "").strip()
+    availability_status = request.form.get("availability_status", "").strip()
     payment_method = request.form.get("payment_method", "UPI").strip().upper()
     idempotency_key = request.form.get("idempotency_key", "").strip()
     if not doctor_id or doctor_id <= 0 or not slot_start_time:
@@ -1100,6 +1157,11 @@ def book_appointment():
                         if consultation_type
                         else {}
                     ),
+                    **(
+                        {"availability_status": availability_status}
+                        if availability_status
+                        else {}
+                    ),
                 )
             )
     except ValueError:
@@ -1110,6 +1172,7 @@ def book_appointment():
             end_date,
             availability_page,
             consultation_type,
+            availability_status,
         )
     if not idempotency_key:
         flash("Booking request is missing its idempotency key. Please retry.", "error")
@@ -1123,6 +1186,11 @@ def book_appointment():
                 **(
                     {"consultation_type": consultation_type}
                     if consultation_type
+                    else {}
+                ),
+                **(
+                    {"availability_status": availability_status}
+                    if availability_status
                     else {}
                 ),
             )
@@ -1159,6 +1227,7 @@ def book_appointment():
                 end_date,
                 availability_page,
                 consultation_type,
+                availability_status,
             )
     else:
         if not isinstance(result, dict) or not result.get("appointment_id"):
@@ -1174,6 +1243,7 @@ def book_appointment():
                 end_date,
                 availability_page,
                 consultation_type,
+                availability_status,
             )
         appointment_id = result["appointment_id"]
         session_keys = session.get("appointment_idempotency_keys", {})
@@ -1202,6 +1272,11 @@ def book_appointment():
                 if consultation_type
                 else {}
             ),
+            **(
+                {"availability_status": availability_status}
+                if availability_status
+                else {}
+            ),
         )
     )
 
@@ -1215,10 +1290,16 @@ def reschedule_patient_appointment(appointment_id):
     end_date = request.form.get("end_date", "")
     page = max(request.form.get("page", 1, type=int) or 1, 1)
     consultation_type = request.form.get("consultation_type", "")
+    availability_status = request.form.get("availability_status", "")
     if not slot_start_time:
         flash("Choose a valid target appointment slot.", "error")
         return redirect_to_patient_availability(
-            doctor_id, start_date, end_date, page, consultation_type
+            doctor_id,
+            start_date,
+            end_date,
+            page,
+            consultation_type,
+            availability_status,
         )
     try:
         target_time = parse_slot_start_time(slot_start_time)
@@ -1234,12 +1315,22 @@ def reschedule_patient_appointment(appointment_id):
             return patient_api_error(error, view="patient-appointments-view")
         flash(str(error), "popup" if error.status_code == 409 else "error")
         return redirect_to_patient_availability(
-            doctor_id, start_date, end_date, page, consultation_type
+            doctor_id,
+            start_date,
+            end_date,
+            page,
+            consultation_type,
+            availability_status,
         )
     except ValueError:
         flash("Blackout times must be valid India local date and time values.", "error")
         return redirect_to_patient_availability(
-            doctor_id, start_date, end_date, page, consultation_type
+            doctor_id,
+            start_date,
+            end_date,
+            page,
+            consultation_type,
+            availability_status,
         )
     if not isinstance(result, dict) or result.get("status") != "PROCESSING":
         raise ApiError("Reschedule API returned an invalid response.")
@@ -1248,7 +1339,12 @@ def reschedule_patient_appointment(appointment_id):
         "success",
     )
     return redirect_to_patient_availability(
-        doctor_id, start_date, end_date, page, consultation_type
+        doctor_id,
+        start_date,
+        end_date,
+        page,
+        consultation_type,
+        availability_status,
     )
 
 
@@ -1276,6 +1372,7 @@ def join_patient_waitlist():
                 request.form.get("end_date", ""),
                 max(request.form.get("page", 1, type=int) or 1, 1),
                 request.form.get("consultation_type", ""),
+                request.form.get("availability_status", ""),
             )
         return redirect(url_for("patient_dashboard", view="doctor-search-view"))
     try:
@@ -1290,6 +1387,7 @@ def join_patient_waitlist():
             request.form.get("end_date", ""),
             max(request.form.get("page", 1, type=int) or 1, 1),
             request.form.get("consultation_type", ""),
+            request.form.get("availability_status", ""),
         )
     if not isinstance(result, dict) or not result.get("waitlist_id"):
         raise ApiError("Waitlist API returned an invalid response.")
@@ -1300,6 +1398,7 @@ def join_patient_waitlist():
         request.form.get("end_date", ""),
         max(request.form.get("page", 1, type=int) or 1, 1),
         request.form.get("consultation_type", ""),
+        request.form.get("availability_status", ""),
     )
 
 

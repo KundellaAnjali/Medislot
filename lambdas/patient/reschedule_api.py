@@ -3,7 +3,8 @@ import logging
 import os
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 
@@ -11,6 +12,7 @@ try:
     from .appointment_repository import get_connection
     from .milestone6_common import (
         RescheduleLimitReached,
+        get_parameter,
         patient_actor,
         release_reschedule_count,
         reserve_reschedule_count,
@@ -20,6 +22,7 @@ except ImportError:
     from appointment_repository import get_connection
     from milestone6_common import (
         RescheduleLimitReached,
+        get_parameter,
         patient_actor,
         release_reschedule_count,
         reserve_reschedule_count,
@@ -34,6 +37,7 @@ STATE_MACHINE_ARN = os.environ["RESCHEDULE_STATE_MACHINE_ARN"]
 IST_SLOT_TIME_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
 )
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def lambda_handler(event, context):
@@ -75,7 +79,10 @@ def lambda_handler(event, context):
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT a.appointment_id
+                    SELECT a.appointment_id,
+                           a.status,
+                           COALESCE(a.slot_start_time, a.appointment_datetime)
+                               AS appointment_start_time
                     FROM appointments a
                     JOIN patients p ON p.patient_id = a.patient_id
                     WHERE a.appointment_id = %s AND p.user_id = %s
@@ -94,6 +101,36 @@ def lambda_handler(event, context):
         return response(503, {"message": "Could not verify appointment ownership."})
     if not appointment:
         return response(404, {"message": "Appointment was not found."})
+    if appointment["status"] == "BOOKED":
+        try:
+            appointment_start = appointment["appointment_start_time"]
+            if not isinstance(appointment_start, datetime):
+                appointment_start = datetime.fromisoformat(
+                    str(appointment_start).replace("Z", "+05:30")
+                )
+            appointment_start = appointment_start.replace(tzinfo=INDIA_TIMEZONE)
+            cutoff_hours = get_parameter("RESCHEDULE_CUTOFF_HOURS")
+        except Exception:
+            logger.exception(
+                "Could not verify reschedule cutoff: appointment_id=%s user_id=%s",
+                raw_id,
+                user_id,
+            )
+            return response(
+                503, {"message": "Could not verify reschedule eligibility."}
+            )
+        if appointment_start - datetime.now(INDIA_TIMEZONE) <= timedelta(
+            hours=cutoff_hours
+        ):
+            return response(
+                409,
+                {
+                    "message": (
+                        "Rescheduling is allowed only more than "
+                        f"{cutoff_hours} hours before the appointment start time."
+                    )
+                },
+            )
     operation_id = uuid.uuid4().hex
     try:
         reserve_reschedule_count(int(raw_id), operation_id)
@@ -102,7 +139,7 @@ def lambda_handler(event, context):
             409,
             {
                 "message": (
-                    "You have completed the maximum of 2 reschedules for this appointment."
+                    "You have used all 2 reschedule attempts allowed for this appointment."
                 )
             },
         )
