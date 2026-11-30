@@ -40,6 +40,7 @@ client = boto3.client("dynamodb")
 serializer = TypeSerializer()
 WAITLIST_TABLE = os.environ["WAITLIST_TABLE_NAME"]
 SLOTS_TABLE = os.environ["SLOTS_TABLE_NAME"]
+MAX_ACTIVE_WAITLISTS = 5
 waitlists = dynamodb.Table(WAITLIST_TABLE)
 slots = dynamodb.Table(SLOTS_TABLE)
 
@@ -145,6 +146,11 @@ def join_waitlist(patient_id, body):
         raise WaitlistError(
             409,
             "You already have an active appointment for this slot.",
+        )
+    if len(active_waitlists_for_patient(patient_id, now)) >= MAX_ACTIVE_WAITLISTS:
+        raise WaitlistError(
+            409,
+            f"You can have at most {MAX_ACTIVE_WAITLISTS} active waitlists at a time.",
         )
 
     waitlist_id = uuid.uuid4().hex
@@ -274,14 +280,16 @@ def patient_has_active_booking(patient_id, doctor_id, slot_id):
 
 
 def list_waitlists(patient_id):
-    now = india_now()
-    entries = [
+    return {"waitlists": active_waitlists_for_patient(patient_id, india_now())}
+
+
+def active_waitlists_for_patient(patient_id, now):
+    return [
         item
         for item in query_patient_waitlists(patient_id)
         if item.get("status") in {"WAITING", "OFFERED"}
         and datetime.fromisoformat(slot_key(item["slot_start_time"])) > now
     ]
-    return {"waitlists": entries}
 
 
 def leave_waitlist(patient_id, waitlist_id):

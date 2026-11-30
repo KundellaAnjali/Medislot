@@ -173,7 +173,6 @@ def no_show_lambda_handler(event, context):
                 "doctor_id": appointment["doctor_id"],
                 "refund_amount": appointment["refund_amount"],
                 "refund_reason": appointment["refund_reason"],
-                "status": "NOT_REQUIRED",
             },
         )
     total_outcomes = outcome_count + len(changed)

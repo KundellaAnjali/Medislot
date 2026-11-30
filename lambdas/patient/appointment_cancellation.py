@@ -373,7 +373,6 @@ def publish_outcome_events(result):
         "doctor_id": str(result["doctor_id"]),
         "refund_amount": str(result["refund_amount"]),
         "refund_reason": result["refund_reason"],
-        "status": "NOT_REQUIRED",
     }
     entries = [
         {

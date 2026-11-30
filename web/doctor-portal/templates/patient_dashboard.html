@@ -247,7 +247,6 @@
             <h3>Personal and professional details</h3>
             <dl class="appointment-detail-list">
               <div><dt>Name</dt><dd id="doctor-profile-name"></dd></div>
-              <div><dt>Verification</dt><dd id="doctor-profile-verification"></dd></div>
               <div><dt>Specialization</dt><dd id="doctor-profile-specialization"></dd></div>
               <div><dt>Qualifications</dt><dd id="doctor-profile-qualifications"></dd></div>
               <div><dt>Languages</dt><dd id="doctor-profile-languages"></dd></div>
@@ -634,7 +633,6 @@
           document.getElementById(id).textContent = doctorProfileValue(value);
         };
         setDoctorProfileValue('doctor-profile-name', profile.doctor_name);
-        setDoctorProfileValue('doctor-profile-verification', profile.verification_status ? 'Verified' : 'Not verified');
         setDoctorProfileValue('doctor-profile-specialization', profile.specialization);
         setDoctorProfileValue('doctor-profile-qualifications', profile.qualifications);
         setDoctorProfileValue('doctor-profile-languages', profile.languages);

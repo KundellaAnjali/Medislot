@@ -857,6 +857,7 @@ def redirect_to_patient_availability(
     page=1,
     consultation_type="",
     availability_status="",
+    reschedule_appointment_id=None,
 ):
     return redirect(
         url_for(
@@ -873,6 +874,11 @@ def redirect_to_patient_availability(
             **(
                 {"availability_status": availability_status}
                 if availability_status
+                else {}
+            ),
+            **(
+                {"reschedule_appointment_id": reschedule_appointment_id}
+                if reschedule_appointment_id
                 else {}
             ),
         )
@@ -1303,6 +1309,7 @@ def reschedule_patient_appointment(appointment_id):
             page,
             consultation_type,
             availability_status,
+            appointment_id,
         )
     try:
         target_time = parse_slot_start_time(slot_start_time)
@@ -1324,6 +1331,7 @@ def reschedule_patient_appointment(appointment_id):
             page,
             consultation_type,
             availability_status,
+            appointment_id,
         )
     except ValueError:
         flash("Blackout times must be valid India local date and time values.", "error")
@@ -1334,6 +1342,7 @@ def reschedule_patient_appointment(appointment_id):
             page,
             consultation_type,
             availability_status,
+            appointment_id,
         )
     if not isinstance(result, dict) or result.get("status") != "PROCESSING":
         raise ApiError("Reschedule API returned an invalid response.")
@@ -1348,6 +1357,7 @@ def reschedule_patient_appointment(appointment_id):
         page,
         consultation_type,
         availability_status,
+        appointment_id,
     )
 
 

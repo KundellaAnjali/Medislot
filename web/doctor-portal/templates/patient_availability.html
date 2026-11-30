@@ -41,6 +41,9 @@
 
     <section class="patient-availability">
       <form method="get" class="availability-form">
+        {% if reschedule_appointment_id %}
+          <input type="hidden" name="reschedule_appointment_id" value="{{ reschedule_appointment_id }}">
+        {% endif %}
         <label for="availability-start-date">Start date
           <input id="availability-start-date" name="start_date" type="date" value="{{ start_date }}" required>
         </label>
@@ -161,11 +164,11 @@
         {% if availability_total_pages > 1 %}
           <nav class="doctor-search-pagination availability-pagination" aria-label="Availability pages">
           {% if availability_page > 1 %}
-            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page - 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status) }}">Previous</a>
+            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page - 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status, reschedule_appointment_id=reschedule_appointment_id) }}">Previous</a>
           {% endif %}
           <span>Page {{ availability_page }} of {{ availability_total_pages }}</span>
           {% if availability_page < availability_total_pages %}
-            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page + 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status) }}">Next</a>
+            <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=doctor_id, start_date=start_date, end_date=end_date, page=availability_page + 1, consultation_type=selected_consultation_type, availability_status=selected_availability_status, reschedule_appointment_id=reschedule_appointment_id) }}">Next</a>
           {% endif %}
           </nav>
         {% endif %}
