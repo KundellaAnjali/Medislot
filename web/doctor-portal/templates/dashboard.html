@@ -183,8 +183,8 @@
                 {% set slot_filter = 'blocked' if slot.status == 0 else ('booked' if slot.appointments else 'open') %}
                 {% set booked_count = slot.booked_count|int %}
                 {% set available_count = [slot.capacity|int - booked_count, 0]|max %}
-                <article class="schedule-row schedule-card" data-slot-status="{{ slot_filter }}" data-slot-time="{{ slot.start_time }}" data-consultation="{{ slot.consultation_name or 'Consultation' }}" data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else '' }}" data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else '' }}" data-capacity="{{ booked_count }} of {{ slot.capacity }} booked; {{ available_count }} available">
-                  {% if slot_filter == 'booked' %}
+                <article class="schedule-row schedule-card" data-slot-status="{{ slot_filter }}" data-slot-time="{{ slot.start_time }}" data-slot-start="{{ slot.start_time }}" data-consultation="{{ slot.consultation_name or 'Consultation' }}" data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else '' }}" data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else '' }}" data-capacity="{{ booked_count }} of {{ slot.capacity }} booked; {{ available_count }} available">
+                  {% if slot_filter == 'booked' and slot.can_cancel %}
                     <label class="slot-select-label"><input class="slot-select" type="checkbox" value="{{ slot.appointments[0].appointment_id }}" aria-label="Select slot at {{ slot.start_time|display_datetime }} IST"></label>
                   {% else %}
                     <span class="slot-select-spacer" aria-hidden="true"></span>
@@ -230,11 +230,13 @@
                         data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else 'Not available' }}"
                         data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else 'Not available' }}"
                         data-appointment-status="Booked">Manage Booking</button>
-                      <form class="slot-cancel-form" method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=slot.appointments[0].appointment_id) }}" data-appointment-cancel>
-                        <input type="hidden" name="schedule_date" value="{{ schedule.date }}">
-                        <input type="hidden" name="status_filter" value="{{ schedule_filter }}">
-                        <button class="button danger-button" type="button" data-confirm-slot>Cancel Slot</button>
-                      </form>
+                      {% if slot.can_cancel %}
+                        <form class="slot-cancel-form" method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=slot.appointments[0].appointment_id) }}" data-appointment-cancel data-slot-cancel>
+                          <input type="hidden" name="schedule_date" value="{{ schedule.date }}">
+                          <input type="hidden" name="status_filter" value="{{ schedule_filter }}">
+                          <button class="button danger-button" type="button" data-confirm-slot>Cancel Slot</button>
+                        </form>
+                      {% endif %}
                     {% else %}
                       <span class="status-badge {{ 'status-blocked' if slot_filter == 'blocked' else 'status-available' }}">{{ 'Blocked' if slot_filter == 'blocked' else 'Available' }}</span>
                     {% endif %}
@@ -661,11 +663,21 @@
     const filterSchedule = () => {
       const selected = scheduleFilter?.value || 'all';
       const search = (patientSearch?.value || '').trim().toLocaleLowerCase();
+      const now = Date.now();
       document.querySelectorAll('.slot-cancel-form [name="status_filter"], #bulk-cancel-form [name="status_filter"]').forEach(input => {
         input.value = selected;
       });
       const matchingRows = [];
       scheduleRows.forEach(row => {
+        const slotStart = new Date(row.dataset.slotStart.replace(' ', 'T')).getTime();
+        const canCancel = Number.isFinite(slotStart) && slotStart > now;
+        const checkbox = row.querySelector('.slot-select');
+        const cancelForm = row.querySelector('[data-slot-cancel]');
+        if (checkbox) {
+          checkbox.disabled = !canCancel;
+          if (!canCancel) selectedSlotIds.delete(checkbox.value);
+        }
+        if (cancelForm) cancelForm.hidden = !canCancel;
         const statusMatches = selected === 'all' || row.dataset.slotStatus === selected;
         const searchMatches = !search || row.querySelector('.schedule-card-patients')?.textContent.toLocaleLowerCase().includes(search);
         if (statusMatches && searchMatches) matchingRows.push(row);
@@ -722,6 +734,7 @@
     });
 
     filterSchedule();
+    window.setInterval(filterSchedule, 15000);
 
     const detailsDialog = document.getElementById('appointment-details-dialog');
     const cancellationDialog = document.getElementById('cancel-slot-dialog');

@@ -123,7 +123,7 @@
                   <div><span class="schedule-field-label">Booking reference</span><h3>#{{ appointment.appointment_id }}</h3></div>
                   <span class="status-badge {{ appointment_badge }}">{{ appointment_status }}</span>
                 </div>
-                <p><strong>Doctor</strong><a href="{{ url_for('public_doctor_profile', doctor_id=appointment.doctor_id) }}">View Dr. {{ appointment.doctor_name }} profile</a></p>
+                <p><strong>Doctor</strong><button class="patient-doctor-profile-button" type="button" data-open-doctor-profile data-profile-url="{{ url_for('patient_doctor_profile_details', doctor_id=appointment.doctor_id) }}">View Dr. {{ appointment.doctor_name }} profile</button></p>
                 <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ appointment.slot_start_time }}" data-india-datetime="{{ appointment.slot_start_time }}">{{ appointment.slot_start_time }}</time></p>
                 <p><strong>Consultation type</strong><span>{{ appointment.consultation_type or 'Not available' }}</span></p>
                 <p><strong>Duration</strong><span>{% if appointment.duration_minutes is not none %}{{ appointment.duration_minutes }} minutes{% else %}Not available{% endif %}</span></p>
@@ -234,6 +234,33 @@
           <div id="payment-refund-reference-row" hidden><dt>Refund reference</dt><dd id="payment-detail-refund-reference"></dd></div>
         </dl>
         <div class="schedule-dialog-actions"><button class="button secondary" type="button" data-close-payment-details>Close</button></div>
+      </dialog>
+
+      <dialog class="schedule-dialog payment-details-dialog doctor-profile-details-dialog" id="doctor-profile-details-dialog" aria-labelledby="doctor-profile-details-title">
+        <div class="schedule-dialog-header">
+          <div><p class="eyebrow">Doctor information</p><h2 id="doctor-profile-details-title">Doctor profile</h2></div>
+          <button class="icon-button" type="button" data-close-doctor-profile aria-label="Close doctor profile">&times;</button>
+        </div>
+        <p id="doctor-profile-details-message" role="status">Loading doctor profile...</p>
+        <div id="doctor-profile-details-content" hidden>
+          <section class="doctor-profile-dialog-section">
+            <h3>Personal and professional details</h3>
+            <dl class="appointment-detail-list">
+              <div><dt>Name</dt><dd id="doctor-profile-name"></dd></div>
+              <div><dt>Verification</dt><dd id="doctor-profile-verification"></dd></div>
+              <div><dt>Specialization</dt><dd id="doctor-profile-specialization"></dd></div>
+              <div><dt>Qualifications</dt><dd id="doctor-profile-qualifications"></dd></div>
+              <div><dt>Languages</dt><dd id="doctor-profile-languages"></dd></div>
+              <div><dt>Hospital</dt><dd id="doctor-profile-hospital"></dd></div>
+              <div><dt>City</dt><dd id="doctor-profile-city"></dd></div>
+            </dl>
+          </section>
+          <section class="doctor-profile-dialog-section">
+            <h3>Consultation details</h3>
+            <div class="doctor-profile-dialog-consultations" id="doctor-profile-consultations"></div>
+          </section>
+        </div>
+        <div class="schedule-dialog-actions"><button class="button secondary" type="button" data-close-doctor-profile>Close</button></div>
       </dialog>
 
       <section class="patient-dashboard-view" id="doctor-search-view" data-patient-view hidden>
@@ -581,6 +608,75 @@
     }));
     document.querySelectorAll('[data-close-payment-details]').forEach(button => button.addEventListener('click', () => {
       paymentDetailsDialog.close();
+    }));
+
+    const doctorProfileDialog = document.getElementById('doctor-profile-details-dialog');
+    const doctorProfileMessage = document.getElementById('doctor-profile-details-message');
+    const doctorProfileContent = document.getElementById('doctor-profile-details-content');
+    const doctorProfileValue = value => value === null || value === undefined || value === ''
+      ? 'Not listed'
+      : String(value);
+    document.querySelectorAll('[data-open-doctor-profile]').forEach(button => button.addEventListener('click', async () => {
+      doctorProfileContent.hidden = true;
+      doctorProfileMessage.hidden = false;
+      doctorProfileMessage.textContent = 'Loading doctor profile...';
+      doctorProfileDialog.showModal();
+      try {
+        const response = await fetch(button.dataset.profileUrl, {
+          headers: { Accept: 'application/json' }
+        });
+        const result = await response.json();
+        if (!response.ok || !result.profile) {
+          throw new Error(result.message || 'Doctor profile could not be loaded.');
+        }
+        const profile = result.profile;
+        const setDoctorProfileValue = (id, value) => {
+          document.getElementById(id).textContent = doctorProfileValue(value);
+        };
+        setDoctorProfileValue('doctor-profile-name', profile.doctor_name);
+        setDoctorProfileValue('doctor-profile-verification', profile.verification_status ? 'Verified' : 'Not verified');
+        setDoctorProfileValue('doctor-profile-specialization', profile.specialization);
+        setDoctorProfileValue('doctor-profile-qualifications', profile.qualifications);
+        setDoctorProfileValue('doctor-profile-languages', profile.languages);
+        setDoctorProfileValue('doctor-profile-hospital', profile.hospital);
+        setDoctorProfileValue('doctor-profile-city', profile.city);
+
+        const consultations = document.getElementById('doctor-profile-consultations');
+        consultations.replaceChildren();
+        (Array.isArray(profile.consultation_details) ? profile.consultation_details : []).forEach(consultation => {
+          const card = document.createElement('article');
+          const title = document.createElement('h4');
+          title.textContent = doctorProfileValue(consultation.consultation_type);
+          card.className = 'doctor-profile-consultation-card';
+          card.append(title);
+          [
+            ['Duration', consultation.duration === null || consultation.duration === undefined ? 'Not listed' : `${consultation.duration} minutes`],
+            ['Capacity', consultation.capacity],
+            ['Fee', consultation.fee === null || consultation.fee === undefined ? 'Not listed' : `₹${consultation.fee}`]
+          ].forEach(([label, value]) => {
+            const detail = document.createElement('p');
+            const name = document.createElement('strong');
+            name.textContent = `${label}: `;
+            detail.append(name, document.createTextNode(doctorProfileValue(value)));
+            card.append(detail);
+          });
+          consultations.append(card);
+        });
+        if (!consultations.childElementCount) {
+          const empty = document.createElement('p');
+          empty.textContent = 'No consultation details are available.';
+          consultations.append(empty);
+        }
+        doctorProfileMessage.hidden = true;
+        doctorProfileContent.hidden = false;
+      } catch (error) {
+        doctorProfileMessage.textContent = error instanceof Error
+          ? error.message
+          : 'Doctor profile could not be loaded.';
+      }
+    }));
+    document.querySelectorAll('[data-close-doctor-profile]').forEach(button => button.addEventListener('click', () => {
+      doctorProfileDialog.close();
     }));
   </script>
 </body>

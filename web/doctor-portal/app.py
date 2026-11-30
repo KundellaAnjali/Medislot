@@ -639,6 +639,9 @@ def doctor_dashboard():
             schedule = {"slots": [], "date": schedule_date}
         else:
             raise
+    schedule_now = datetime.now(INDIA_TIMEZONE)
+    for slot in schedule.get("slots", []):
+        slot["can_cancel"] = parse_slot_start_time(slot["start_time"]) > schedule_now
     today_india = datetime.now(INDIA_TIMEZONE).date().isoformat()
     next_schedule_slots = schedule.get("slots", [])
     if schedule.get("date") == today_india:
@@ -1676,6 +1679,34 @@ def public_doctor_profile(doctor_id):
             error_message="Unable to load this doctor profile right now.",
         ), 502
     return render_template("public_doctor_profile.html", profile=profile)
+
+
+@app.get("/patient/doctors/<int:doctor_id>/profile-details")
+@patient_required
+def patient_doctor_profile_details(doctor_id):
+    try:
+        payload = api_request(
+            "GET",
+            f"/doctors/{doctor_id}/profile",
+            authenticated=False,
+        )
+    except ApiError as error:
+        app.logger.warning(
+            "Could not load doctor profile details: doctor_id=%s status=%s",
+            doctor_id,
+            error.status_code,
+        )
+        status_code = error.status_code if error.status_code < 500 else 502
+        return jsonify({"message": str(error)}), status_code
+
+    profile = payload.get("profile") if isinstance(payload, dict) else None
+    if not isinstance(profile, dict):
+        app.logger.error(
+            "Doctor profile API returned an invalid response: doctor_id=%s",
+            doctor_id,
+        )
+        return jsonify({"message": "Doctor profile returned an invalid response."}), 502
+    return jsonify({"profile": profile})
 
 
 def patient_profile_payload():

@@ -335,7 +335,7 @@ class AppointmentRepository:
                         )
                     appointment_time = selected["slot_start_time"]
                     if (
-                        selected["status"] == "BOOKED"
+                        selected["status"] != "CANCELLED"
                         and appointment_time is not None
                     ):
                         if appointment_time.tzinfo is None:
