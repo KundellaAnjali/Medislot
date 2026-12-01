@@ -622,6 +622,12 @@ def doctor_dashboard():
     )
     availability = api_request("GET", "/doctors/me/availability").get("patterns", [])
     blackouts = api_request("GET", "/doctors/me/blackouts").get("blackouts", [])
+    today = datetime.now(INDIA_TIMEZONE).date()
+    blackouts = [
+        blackout
+        for blackout in blackouts
+        if date.fromisoformat(str(blackout["end_date"])[:10]) >= today
+    ]
     active_names = {
         item["consultation_name"]
         for item in consultations
@@ -1906,6 +1912,76 @@ def add_blackout():
     except ValueError as error:
         flash(str(error), "error")
         return redirect(url_for("doctor_dashboard", view="blackout-view"))
+    try:
+        confirmation_received = (
+            request.form.get("confirm_booked_cancellations") == "true"
+        )
+        booked = api_request(
+            "GET",
+            "/doctors/me/blackouts/booked-appointments",
+            params={
+                "start_date": parsed_start.isoformat(),
+                "end_date": parsed_end.isoformat(),
+            },
+        )
+        appointment_ids = booked.get("appointment_ids", [])
+        if appointment_ids and not confirmation_received:
+            flash(
+                "Booked appointments were found. Confirm the cancellation "
+                "prompt before adding this blackout.",
+                "error",
+            )
+            return redirect(url_for("doctor_dashboard", view="blackout-view"))
+        cancelled_count = 0
+        if confirmation_received:
+            for attempt in range(3):
+                if attempt:
+                    booked = api_request(
+                        "GET",
+                        "/doctors/me/blackouts/booked-appointments",
+                        params={
+                            "start_date": parsed_start.isoformat(),
+                            "end_date": parsed_end.isoformat(),
+                        },
+                    )
+                    appointment_ids = booked.get("appointment_ids", [])
+                if not appointment_ids:
+                    break
+                for appointment_id in appointment_ids:
+                    api_request(
+                        "POST",
+                        f"/appointments/{int(appointment_id)}/cancel",
+                    )
+                    cancelled_count += 1
+            else:
+                booked = api_request(
+                    "GET",
+                    "/doctors/me/blackouts/booked-appointments",
+                    params={
+                        "start_date": parsed_start.isoformat(),
+                        "end_date": parsed_end.isoformat(),
+                    },
+                )
+                if booked.get("appointment_ids"):
+                    raise ApiError(
+                        "New bookings are still appearing in this date range. "
+                        "Some slots may have been cancelled; review the schedule "
+                        "and retry before adding the blackout.",
+                        409,
+                    )
+    except ApiError as error:
+        app.logger.error(
+            "Could not cancel booked slots before adding blackout: "
+            "status=%s reason=%s",
+            error.status_code,
+            str(error),
+        )
+        flash(
+            "The blackout was not added because one or more booked slots "
+            f"could not be cancelled: {error}. Review the schedule and retry.",
+            "error",
+        )
+        return redirect(url_for("doctor_dashboard", view="blackout-view"))
     api_request(
         "POST",
         "/doctors/me/blackouts",
@@ -1914,8 +1990,46 @@ def add_blackout():
             "end_date": parsed_end.isoformat(),
         },
     )
-    flash("Blackout day added.", "success")
+    if cancelled_count:
+        flash(
+            f"Blackout day added. {cancelled_count} booked slot(s) were "
+            "cancelled with full doctor-cancellation refunds.",
+            "success",
+        )
+    else:
+        flash("Blackout day added.", "success")
     return redirect(url_for("doctor_dashboard", view="blackout-view"))
+
+
+@app.post("/doctor/blackouts/booked-appointments")
+@doctor_required
+def preview_blackout_appointments():
+    body = request.get_json(silent=True) or {}
+    try:
+        start_day = date.fromisoformat(str(body.get("start_date", "")))
+        end_day = date.fromisoformat(str(body.get("end_date", "")))
+        if end_day < start_day:
+            raise ValueError("End date must be on or after start date.")
+        result = api_request(
+            "GET",
+            "/doctors/me/blackouts/booked-appointments",
+            params={
+                "start_date": start_day.isoformat(),
+                "end_date": end_day.isoformat(),
+            },
+        )
+    except ValueError as error:
+        return jsonify({"message": str(error)}), 400
+    except ApiError as error:
+        app.logger.error(
+            "Could not check blackout appointments: status=%s reason=%s",
+            error.status_code,
+            str(error),
+        )
+        return jsonify(
+            {"message": "Could not check booked appointments for these dates."}
+        ), error.status_code
+    return jsonify({"slot_count": int(result.get("slot_count", 0))})
 
 
 @app.post("/doctor/blackouts/<int:blackout_id>/delete")

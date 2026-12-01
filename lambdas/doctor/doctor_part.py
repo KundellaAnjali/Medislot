@@ -652,7 +652,7 @@ def route_doctor_api(event):
                 if method != "GET":
                     require_verified_doctor(cursor, doctor_id)
                 return blackouts_route(
-                    connection, cursor, doctor_id, method, parts[2:], body
+                    connection, cursor, doctor_id, method, parts[2:], body, query
                 )
 
             if parts == ["me", "schedule"] and method == "GET":
@@ -1128,7 +1128,49 @@ def availability_route(connection, cursor, doctor_id, method, body):
     return response(200, {"patterns_saved": len(normalized)})
 
 
-def blackouts_route(connection, cursor, doctor_id, method, tail, body):
+def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
+    if tail == ["booked-appointments"] and method == "GET":
+        try:
+            start_day = date.fromisoformat(query.get("start_date", ""))
+            end_day = date.fromisoformat(query.get("end_date", ""))
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "start_date and end_date must use YYYY-MM-DD format"
+            ) from error
+        if end_day < start_day:
+            raise ValueError("end_date must be on or after start_date")
+        start_ist, _ = india_day_bounds(start_day)
+        _, end_ist = india_day_bounds(end_day)
+        cursor.execute(
+            """
+            SELECT MIN(appointment_id) AS appointment_id
+            FROM appointments
+            WHERE doctor_id = %s
+              AND status = 'BOOKED'
+              AND COALESCE(slot_start_time, appointment_datetime) >= %s
+              AND COALESCE(slot_start_time, appointment_datetime) < %s
+              AND COALESCE(slot_start_time, appointment_datetime) > %s
+            GROUP BY slot_id,
+                     COALESCE(slot_start_time, appointment_datetime)
+            ORDER BY COALESCE(slot_start_time, appointment_datetime)
+            """,
+            (
+                doctor_id,
+                start_ist.replace(tzinfo=None),
+                end_ist.replace(tzinfo=None),
+                datetime.now(INDIA_TIMEZONE).replace(tzinfo=None),
+            ),
+        )
+        appointment_ids = [
+            int(row["appointment_id"]) for row in cursor.fetchall()
+        ]
+        return response(
+            200,
+            {
+                "appointment_ids": appointment_ids,
+                "slot_count": len(appointment_ids),
+            },
+        )
     if not tail and method == "GET":
         cursor.execute(
             """

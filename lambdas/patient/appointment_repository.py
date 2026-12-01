@@ -659,7 +659,6 @@ class AppointmentRepository:
                 cursor.execute(
                     """
                     SELECT appointment_id, patient_id, doctor_id, slot_id,
-                           consultation_type_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS appointment_datetime,
                            COALESCE(status, 'BOOKED') AS status
@@ -693,32 +692,15 @@ class AppointmentRepository:
                         409, "Only a booked appointment can be marked as a no-show."
                     )
 
-                cursor.execute(
-                    """
-                    SELECT duration_minutes
-                    FROM consultation_types
-                    WHERE consultation_type_id = %s
-                    """,
-                    (appointment["consultation_type_id"],),
-                )
-                consultation = cursor.fetchone()
-                if not consultation or consultation["duration_minutes"] is None:
-                    raise AppointmentRepositoryError(
-                        409, "Appointment duration could not be determined."
-                    )
-
                 appointment_datetime = appointment["appointment_datetime"]
                 if appointment_datetime.tzinfo is None:
                     appointment_datetime = appointment_datetime.replace(
                         tzinfo=INDIA_TIMEZONE
                     )
-                appointment_end = appointment_datetime + timedelta(
-                    minutes=int(consultation["duration_minutes"])
-                )
-                if appointment_end > now:
+                if appointment_datetime > now:
                     raise AppointmentRepositoryError(
                         409,
-                        "An appointment cannot be marked as a no-show before it ends.",
+                        "An appointment cannot be marked as a no-show before it starts.",
                     )
 
                 cursor.execute(

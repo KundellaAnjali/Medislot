@@ -138,15 +138,13 @@ Resources:
       AttributeDefinitions:
         - AttributeName: slot_id
           AttributeType: N
-        - AttributeName: joined_at
-          AttributeType: S
         - AttributeName: patient_id
           AttributeType: N
 
       KeySchema:
         - AttributeName: slot_id
           KeyType: HASH
-        - AttributeName: joined_at
+        - AttributeName: patient_id
           KeyType: RANGE
 
       GlobalSecondaryIndexes:
@@ -394,13 +392,6 @@ Resources:
       Type: String
       Value: "15"
 
-  NoShowGraceMinutesParameter:
-    Type: AWS::SSM::Parameter
-    Properties:
-      Name: !Sub "/medislot/${EnvironmentName}/NO_SHOW_GRACE_MINUTES"
-      Type: String
-      Value: "30"
-
   Reminder24HoursBeforeParameter:
     Type: AWS::SSM::Parameter
     Properties:
@@ -428,13 +419,6 @@ Resources:
       Name: !Sub "/medislot/${EnvironmentName}/REMINDER_SWEEP_INTERVAL_MINUTES"
       Type: String
       Value: "5"
-
-  NoShowSweepIntervalMinutesParameter:
-    Type: AWS::SSM::Parameter
-    Properties:
-      Name: !Sub "/medislot/${EnvironmentName}/NO_SHOW_SWEEP_INTERVAL_MINUTES"
-      Type: String
-      Value: "15"
 
   NotificationDispatchTtlDaysParameter:
     Type: AWS::SSM::Parameter
@@ -514,11 +498,6 @@ Outputs:
     Value: !GetAtt ReminderSweepIntervalMinutesParameter.Value
     Export:
       Name: !Sub "${EnvironmentName}-ReminderSweepIntervalMinutes"
-
-  NoShowSweepIntervalMinutes:
-    Value: !GetAtt NoShowSweepIntervalMinutesParameter.Value
-    Export:
-      Name: !Sub "${EnvironmentName}-NoShowSweepIntervalMinutes"
 
   NotificationsTableName:
     Value: !Ref NotificationsTable

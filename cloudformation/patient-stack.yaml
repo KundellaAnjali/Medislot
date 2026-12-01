@@ -506,24 +506,6 @@ Resources:
           - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetAId"
           - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetBId"
 
-  NoShowSweeperFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      FunctionName: !Sub "${EnvironmentName}-appointment-no-show-sweeper"
-      Handler: milestone6_scheduled_jobs.no_show_lambda_handler
-      CodeUri: ../lambdas/patient/
-      Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
-      Environment:
-        Variables:
-          ENVIRONMENT_NAME: !Ref EnvironmentName
-      VpcConfig:
-        SecurityGroupIds:
-          - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
-        SubnetIds:
-          - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetAId"
-          - Fn::ImportValue: !Sub "${EnvironmentName}-PrivateSubnetBId"
-
   AppointmentNotificationsTopic:
     Type: AWS::SNS::Topic
     Properties:
@@ -643,28 +625,6 @@ Resources:
       FunctionName: !Ref ReminderDispatcherFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt ReminderDispatcherSchedule.Arn
-
-  NoShowSweeperSchedule:
-    Type: AWS::Events::Rule
-    Properties:
-      Description: Mark appointments without a recorded outcome as no-show
-      ScheduleExpression:
-        Fn::Sub:
-          - "rate(${SweepMinutes} minutes)"
-          - SweepMinutes:
-              Fn::ImportValue: !Sub "${EnvironmentName}-NoShowSweepIntervalMinutes"
-      State: ENABLED
-      Targets:
-        - Id: NoShowSweeperTarget
-          Arn: !GetAtt NoShowSweeperFunction.Arn
-
-  NoShowSweeperInvokePermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref NoShowSweeperFunction
-      Principal: events.amazonaws.com
-      SourceArn: !GetAtt NoShowSweeperSchedule.Arn
 
   AppointmentNotificationDispatcherFunction:
     Type: AWS::Serverless::Function

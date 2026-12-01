@@ -114,7 +114,7 @@
             {% set is_no_show = appointment.status == 'NO_SHOW' %}
             {% set is_completed = appointment.status == 'COMPLETED' %}
             {% set status_key = 'cancelled' if is_cancelled else 'no_show' if is_no_show else 'completed' if is_completed else 'booked' if active else 'hidden' %}
-            {% set appointment_status = 'Cancelled' if is_cancelled else 'Not visited' if is_no_show else 'Completed' if is_completed else 'Booked' %}
+            {% set appointment_status = ('Cancelled by doctor' if appointment.cancelled_by == 'DOCTOR' else 'Cancelled by patient' if appointment.cancelled_by == 'PATIENT' else 'Cancelled') if is_cancelled else 'Not visited' if is_no_show else 'Completed' if is_completed else 'Booked' %}
             {% set appointment_badge = 'status-cancelled' if is_cancelled else 'status-no-show' if is_no_show else 'status-completed' if is_completed else 'status-booked' %}
             {% if status_key != 'hidden' %}
             <article class="patient-appointment-card" data-appointment-status="{{ status_key }}" data-appointment-search="{{ appointment.doctor_name }} {{ appointment.doctor_id }} {{ appointment.appointment_id }}">

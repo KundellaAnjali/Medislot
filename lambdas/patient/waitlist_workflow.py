@@ -42,6 +42,15 @@ def query_all(table, **parameters):
         parameters["ExclusiveStartKey"] = last_key
 
 
+def query_slot_waitlist(slot_id):
+    entries = query_all(
+        waitlists,
+        KeyConditionExpression=Key("slot_id").eq(slot_id),
+        ConsistentRead=True,
+    )
+    return sorted(entries, key=lambda entry: entry["joined_at"])
+
+
 def scan_all(table):
     items = []
     parameters = {}
@@ -91,12 +100,7 @@ def promote_slot(detail):
         )
         raise RuntimeError("The active waitlist offer lock has no offered entry.")
 
-    queue = query_all(
-        waitlists,
-        KeyConditionExpression=Key("slot_id").eq(slot_id),
-        ScanIndexForward=True,
-        ConsistentRead=True,
-    )
+    queue = query_slot_waitlist(slot_id)
     for entry in queue:
         if entry.get("status") != "WAITING":
             continue
@@ -185,7 +189,7 @@ def promote_slot(detail):
                             "TableName": WAITLIST_TABLE,
                             "Key": {
                                 "slot_id": {"N": str(slot_id)},
-                                "joined_at": {"S": entry["joined_at"]},
+                                "patient_id": {"N": str(entry["patient_id"])},
                             },
                             "UpdateExpression": "SET #status = :offered",
                             "ConditionExpression": (
@@ -231,12 +235,7 @@ def promote_slot(detail):
 
 
 def republish_active_offer(slot_id):
-    queue = query_all(
-        waitlists,
-        KeyConditionExpression=Key("slot_id").eq(slot_id),
-        ScanIndexForward=True,
-        ConsistentRead=True,
-    )
+    queue = query_slot_waitlist(slot_id)
     offered_entry = next(
         (item for item in queue if item.get("status") == "OFFERED"),
         None,
@@ -277,11 +276,7 @@ def expire_offer(offer):
     slot_id = int(offer["slot_id"])
     doctor_id = int(offer["doctor_id"])
     start_time = slot_key(offer["slot_start_time"])
-    queue = query_all(
-        waitlists,
-        KeyConditionExpression=Key("slot_id").eq(slot_id),
-        ScanIndexForward=True,
-    )
+    queue = query_slot_waitlist(slot_id)
     next_entry = (
         next(
             (item for item in queue if item.get("status") == "WAITING"),
@@ -314,14 +309,6 @@ def expire_offer(offer):
             "status": "ACTIVE",
             "expires_at": expires_at,
         }
-    patient_membership_key = {
-        "slot_id": {"N": str(slot_id)},
-        "joined_at": {"S": f"MEMBERSHIP#{patient_id}"},
-    }
-    patient_membership = waitlists.get_item(
-        Key={"slot_id": slot_id, "joined_at": f"MEMBERSHIP#{patient_id}"},
-        ConsistentRead=True,
-    ).get("Item")
     active_lock_key = active_offer_lock_key(doctor_id, start_time)
     transact_items = [
         {
@@ -343,7 +330,7 @@ def expire_offer(offer):
                 "TableName": WAITLIST_TABLE,
                 "Key": {
                         "slot_id": {"N": str(slot_id)},
-                        "joined_at": {"S": offer["joined_at"]},
+                        "patient_id": {"N": str(patient_id)},
                 },
                 "ConditionExpression": "waitlist_id = :waitlist_id",
                 "ExpressionAttributeValues": {
@@ -369,21 +356,6 @@ def expire_offer(offer):
             }
         },
     ]
-    if patient_membership:
-        transact_items.extend(
-            [
-                {
-                        "Delete": {
-                            "TableName": WAITLIST_TABLE,
-                            "Key": patient_membership_key,
-                            "ConditionExpression": "waitlist_id = :waitlist_id",
-                            "ExpressionAttributeValues": {
-                                ":waitlist_id": {"S": offer["waitlist_id"]}
-                            },
-                        }
-                },
-            ]
-        )
     if next_offer:
         now = utc_now()
         transact_items.extend(
@@ -428,7 +400,9 @@ def expire_offer(offer):
                             "TableName": WAITLIST_TABLE,
                             "Key": {
                                 "slot_id": {"N": str(slot_id)},
-                                "joined_at": {"S": next_entry["joined_at"]},
+                                "patient_id": {
+                                    "N": str(next_entry["patient_id"])
+                                },
                             },
                             "UpdateExpression": "SET #status = :offered",
                             "ConditionExpression": (

@@ -300,20 +300,7 @@ def commit_offer(offer, appointment_id, transaction_id):
                     "TableName": WAITLIST_TABLE,
                     "Key": {
                         "slot_id": {"N": str(slot_id)},
-                        "joined_at": {"S": offer["joined_at"]},
-                    },
-                    "ConditionExpression": "waitlist_id = :waitlist_id",
-                    "ExpressionAttributeValues": {
-                        ":waitlist_id": {"S": offer["waitlist_id"]}
-                    },
-                }
-            },
-            {
-                "Delete": {
-                    "TableName": WAITLIST_TABLE,
-                    "Key": {
-                        "slot_id": {"N": str(slot_id)},
-                        "joined_at": {"S": f"MEMBERSHIP#{patient_id}"},
+                        "patient_id": {"N": str(patient_id)},
                     },
                     "ConditionExpression": "waitlist_id = :waitlist_id",
                     "ExpressionAttributeValues": {

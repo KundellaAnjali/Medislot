@@ -34,9 +34,9 @@ outcomes; and MediSlot business metrics.
 Business metrics include `AppointmentsBooked`, `BookingConflictRetries`,
 `ReschedulesSucceeded`, `BookingsRejectedFull`, `ReschedulesCompensated`,
 `CancellationsByTier`, `RefundAmountTotal`, `WaitlistPromotions`,
-`NotificationsDispatched`, `OffersExpired`, `SlotUtilisationPercent`, and
-`NoShowRate`. `NotificationsDispatched` counts SNS accepting the publish; it
-does not confirm delivery to a topic subscriber.
+`NotificationsDispatched`, `OffersExpired`, and `SlotUtilisationPercent`.
+`NotificationsDispatched` counts SNS accepting the publish; it does not
+confirm delivery to a topic subscriber.
 
 Alarms send notifications to the stack-managed SNS topic:
 

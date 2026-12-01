@@ -73,8 +73,6 @@ Mappings:
       Suffix: waitlist-expiry
     AppointmentReminderDispatcher:
       Suffix: appointment-reminder-dispatcher
-    AppointmentNoShowSweeper:
-      Suffix: appointment-no-show-sweeper
     AppointmentNotificationDispatcher:
       Suffix: appointment-notification-dispatcher
     FailedNotificationRetry:
@@ -312,11 +310,10 @@ Resources:
               "type": "metric",
               "x": 16, "y": 36, "width": 8, "height": 6,
               "properties": {
-                "title": "Slot utilisation and no-show rate",
+                "title": "Slot utilisation",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Average",
                 "metrics": [
-                  ["medislot", "SlotUtilisationPercent", {"label": "Slot utilisation %"}],
-                  [".", "NoShowRate", {"label": "No-show rate %"}]
+                  ["medislot", "SlotUtilisationPercent", {"label": "Slot utilisation %"}]
                 ]
               }
             }
@@ -477,7 +474,6 @@ Resources:
       - WaitlistPromotion
       - WaitlistExpiry
       - AppointmentReminderDispatcher
-      - AppointmentNoShowSweeper
       - AppointmentNotificationDispatcher
       - FailedNotificationRetry
     - 'LambdaErrorRateAlarm${FunctionToken}':

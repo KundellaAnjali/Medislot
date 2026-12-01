@@ -44,18 +44,6 @@ def patient_actor(event):
     return user_id if user_id > 0 else None
 
 
-def doctor_actor(event):
-    authorizer = event.get("requestContext", {}).get("authorizer", {})
-    user_id = authorizer.get("userId")
-    if authorizer.get("role") != "DOCTOR" or not user_id:
-        return None
-    try:
-        user_id = int(user_id)
-    except (TypeError, ValueError):
-        return None
-    return user_id if user_id > 0 else None
-
-
 def parse_body(event):
     try:
         value = json.loads(event.get("body") or "{}")

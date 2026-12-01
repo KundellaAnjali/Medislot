@@ -49,13 +49,6 @@ def av(value):
     return serializer.serialize(value)
 
 
-def membership_key(patient_id, slot_id):
-    return {
-        "slot_id": slot_id,
-        "joined_at": f"MEMBERSHIP#{patient_id}",
-    }
-
-
 def query_patient_waitlists(patient_id):
     items = []
     parameters = {
@@ -160,15 +153,14 @@ def join_waitlist(patient_id, body):
     )
     waitlist_item = {
         "slot_id": slot_id,
+        "patient_id": patient_id,
         "joined_at": joined_at,
         "waitlist_id": waitlist_id,
-        "patient_id": patient_id,
         "doctor_id": doctor_id,
         "slot_start_time": start_time,
         "consultation_type_id": consultation_type_id,
         "status": "WAITING",
     }
-    membership = membership_key(patient_id, slot_id)
     try:
         client.transact_write_items(
             TransactItems=[
@@ -176,26 +168,7 @@ def join_waitlist(patient_id, body):
                     "Put": {
                         "TableName": WAITLIST_TABLE,
                         "Item": {name: av(value) for name, value in waitlist_item.items()},
-                        "ConditionExpression": (
-                            "attribute_not_exists(slot_id) "
-                            "AND attribute_not_exists(joined_at)"
-                        ),
-                    }
-                },
-                {
-                    "Put": {
-                        "TableName": WAITLIST_TABLE,
-                        "Item": {
-                            "slot_id": {"N": str(slot_id)},
-                            "joined_at": {"S": membership["joined_at"]},
-                            "patient_id": {"N": str(patient_id)},
-                            "waitlist_id": {"S": waitlist_id},
-                            "status": {"S": "MEMBERSHIP"},
-                        },
-                        "ConditionExpression": (
-                            "attribute_not_exists(slot_id) "
-                            "AND attribute_not_exists(joined_at)"
-                        ),
+                        "ConditionExpression": "attribute_not_exists(slot_id)",
                     }
                 },
                 {
@@ -223,10 +196,7 @@ def join_waitlist(patient_id, body):
         if error.response.get("Error", {}).get("Code") != "TransactionCanceledException":
             raise
         existing = waitlists.get_item(
-            Key={
-                "slot_id": membership["slot_id"],
-                "joined_at": membership["joined_at"],
-            },
+            Key={"slot_id": slot_id, "patient_id": patient_id},
             ConsistentRead=True,
         ).get("Item")
         if existing:
@@ -310,19 +280,13 @@ def leave_waitlist(patient_id, waitlist_id):
             409, "A waitlist entry with an active offer cannot be removed."
         )
     slot_id = int(entry["slot_id"])
-    joined_at = entry["joined_at"]
-    membership = membership_key(patient_id, slot_id)
-    membership_item = waitlists.get_item(
-        Key=membership,
-        ConsistentRead=True,
-    ).get("Item")
     transaction = [
         {
             "Delete": {
                 "TableName": WAITLIST_TABLE,
                 "Key": {
                     "slot_id": {"N": str(slot_id)},
-                    "joined_at": {"S": joined_at},
+                    "patient_id": {"N": str(patient_id)},
                 },
                 "ConditionExpression": (
                     "patient_id = :patient AND waitlist_id = :waitlist "
@@ -337,24 +301,6 @@ def leave_waitlist(patient_id, waitlist_id):
             }
         }
     ]
-    if membership_item:
-        transaction.extend(
-            [
-                {
-                    "Delete": {
-                        "TableName": WAITLIST_TABLE,
-                        "Key": {
-                            "slot_id": {"N": str(slot_id)},
-                            "joined_at": {"S": membership["joined_at"]},
-                        },
-                        "ConditionExpression": "waitlist_id = :waitlist",
-                        "ExpressionAttributeValues": {
-                            ":waitlist": {"S": waitlist_id}
-                        },
-                    }
-                },
-            ]
-        )
     try:
         client.transact_write_items(TransactItems=transaction)
     except ClientError as error:

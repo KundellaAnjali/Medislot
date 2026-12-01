@@ -124,7 +124,8 @@
             <div><h2>Create a blackout window</h2></div>
           </div>
           {% if profile.is_verified %}
-            <form class="blackout-form" method="post" action="{{ url_for('add_blackout') }}" id="blackout-form">
+            <form class="blackout-form" method="post" action="{{ url_for('add_blackout') }}" id="blackout-form" data-preview-url="{{ url_for('preview_blackout_appointments') }}">
+              <input type="hidden" name="confirm_booked_cancellations" id="blackout-confirmed" value="false">
               <label for="blackout-start">Start date<input id="blackout-start" name="start_date" type="date" min="{{ schedule.date }}" required></label>
               <label for="blackout-end">End date<input id="blackout-end" name="end_date" type="date" min="{{ schedule.date }}" required></label>
               <button class="button primary" type="submit"><span aria-hidden="true">+</span> Add blackout</button>
@@ -335,7 +336,7 @@
                 {% set is_completed = appointment_status == 'COMPLETED' %}
                 {% set is_no_show = appointment_status == 'NO_SHOW' %}
                 {% set is_booked = appointment_status == 'BOOKED' %}
-                {% set status_label = 'Cancelled' if is_cancelled else 'Completed' if is_completed else 'No Show' if is_no_show else 'Booked' %}
+                {% set status_label = ('Cancelled by doctor' if appointment.cancelled_by == 'DOCTOR' else 'Cancelled by patient' if appointment.cancelled_by == 'PATIENT' else 'Cancelled') if is_cancelled else 'Completed' if is_completed else 'No Show' if is_no_show else 'Booked' %}
                 {% set status_filter_value = 'cancelled' if is_cancelled else 'completed' if is_completed else 'no_show' if is_no_show else 'booked' %}
                 {% set status_class = 'status-cancelled' if is_cancelled else 'status-completed' if is_completed else 'status-no-show' if is_no_show else 'status-booked' %}
                 {% if is_booked or is_cancelled or is_completed or is_no_show %}
@@ -392,7 +393,7 @@
                             <button class="button secondary" type="button" data-open-doctor-complete>Mark Completed</button>
                           </form>
                         {% endif %}
-                        {% if appointment.is_ended %}
+                        {% if appointment.is_past %}
                           <form method="post" action="{{ url_for('mark_doctor_appointment_no_show', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-no-show-form" data-doctor-appointment-no-show-form>
                             <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
                             <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
@@ -951,6 +952,7 @@
     const blackoutStart = document.getElementById('blackout-start');
     const blackoutEnd = document.getElementById('blackout-end');
     const blackoutHint = document.getElementById('blackout-form-hint');
+    const blackoutConfirmed = document.getElementById('blackout-confirmed');
     blackoutStart?.addEventListener('change', () => {
       blackoutEnd.min = blackoutStart.value || blackoutEnd.min;
       if (blackoutEnd.value && blackoutEnd.value < blackoutStart.value) {
@@ -965,7 +967,45 @@
         event.preventDefault();
         blackoutEnd.setCustomValidity('Choose an end date on or after the selected start date.');
         blackoutEnd.reportValidity();
+        return;
       }
+      if (blackoutConfirmed.value === 'true') return;
+      event.preventDefault();
+      const submitButton = blackoutForm.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      blackoutHint.textContent = 'Checking booked appointments for these dates...';
+      fetch(blackoutForm.dataset.previewUrl, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          start_date: blackoutStart.value,
+          end_date: blackoutEnd.value
+        })
+      })
+        .then(async response => {
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || 'Could not check booked appointments.');
+          return result;
+        })
+        .then(result => {
+          const slotCount = Number(result.slot_count || 0);
+          if (slotCount && !window.confirm(
+            `${slotCount} slot(s) have booked appointments during these dates. ` +
+            'Cancel those appointments with a 100% doctor-cancellation refund and add the blackout?'
+          )) {
+            blackoutHint.textContent = 'No appointments were cancelled and no blackout was added.';
+            return;
+          }
+          blackoutConfirmed.value = 'true';
+          submitButton.disabled = false;
+          blackoutForm.requestSubmit();
+        })
+        .catch(error => {
+          blackoutHint.textContent = error.message;
+        })
+        .finally(() => {
+          submitButton.disabled = false;
+        });
     });
     blackoutEnd?.addEventListener('input', () => blackoutEnd.setCustomValidity(''));
 
