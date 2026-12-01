@@ -75,7 +75,28 @@ def promote_slot(detail):
     lock_key = {"doctor_id": doctor_id, "slot_start_time": start_time}
     slot = slots.get_item(Key=lock_key, ConsistentRead=True).get("Item")
     if not slot:
-        raise RuntimeError("The freed appointment slot could not be found.")
+        logger.info(
+            "Skipping waitlist promotion because the slot no longer exists: "
+            "doctor_id=%s slot_id=%s start_time=%s",
+            doctor_id,
+            slot_id,
+            start_time,
+        )
+        return {"success": True, "offer_id": None, "skipped": "SLOT_NOT_FOUND"}
+    if (
+        int(slot.get("slot_id", -1)) != slot_id
+        or int(slot.get("status", 0)) != 1
+    ):
+        logger.info(
+            "Skipping waitlist promotion because the slot is not active: "
+            "doctor_id=%s slot_id=%s start_time=%s actual_slot_id=%s status=%s",
+            doctor_id,
+            slot_id,
+            start_time,
+            slot.get("slot_id"),
+            slot.get("status"),
+        )
+        return {"success": True, "offer_id": None, "skipped": "SLOT_INACTIVE"}
     if datetime.fromisoformat(start_time) <= india_now():
         logger.info(
             "Skipping waitlist promotion for past slot: doctor_id=%s slot_id=%s start_time=%s",
