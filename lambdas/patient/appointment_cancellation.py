@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -5,6 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
 
 try:
@@ -26,10 +28,13 @@ logger.setLevel(logging.INFO)
 SLOTS_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
 IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
 EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "default")
+WAITLIST_TABLE_NAME = os.environ["WAITLIST_TABLE_NAME"]
+WAITLIST_OFFERS_TABLE_NAME = os.environ["WAITLIST_OFFERS_TABLE_NAME"]
 ddb = boto3.resource("dynamodb")
 ddb_client = boto3.client("dynamodb")
 eventbridge = boto3.client("events")
 slots_table = ddb.Table(SLOTS_TABLE_NAME)
+waitlists_table = ddb.Table(WAITLIST_TABLE_NAME)
 IDEMPOTENCY_TTL_DAYS = 90
 cloudwatch = boto3.client("cloudwatch")
 SLOT_DEACTIVATION_RETRIES = 5
@@ -102,6 +107,13 @@ class AppointmentCancellationService:
                 cancellation_event["patient_first_name"] = (
                     cancellation["_notification"]["first_name"] or ""
                 )
+                if role == "DOCTOR":
+                    cancellation_event["reason"] = (
+                        "The doctor cancelled this slot, so the appointment "
+                        "is no longer available."
+                        if not single_appointment
+                        else "The doctor cancelled this appointment."
+                    )
                 seat_event = {
                     "appointment_id": str(cancellation["appointment_id"]),
                     "doctor_id": str(cancellation["doctor_id"]),
@@ -122,6 +134,22 @@ class AppointmentCancellationService:
                     503, "Cancellation was saved, but follow-up processing failed."
                 ) from error
             cancellation.pop("_notification", None)
+        if role == "DOCTOR" and not single_appointment and cancelled_appointments:
+            try:
+                remove_waitlists_for_doctor_cancelled_slot(
+                    cancelled_appointments[0]
+                )
+            except CancellationError:
+                raise
+            except (BotoCoreError, ClientError, KeyError, TypeError, ValueError):
+                logger.exception(
+                    "Could not remove waitlists for doctor-cancelled slot_id=%s",
+                    cancelled_appointments[0].get("slot_id"),
+                )
+                raise CancellationError(
+                    503,
+                    "The appointment was cancelled, but its waitlist could not be removed.",
+                )
         for tier_count in result.pop("tier_counts", []):
             try:
                 cloudwatch.put_metric_data(
@@ -352,6 +380,179 @@ def publish_cancellation_events(cancellation_event, seat_event):
         raise CancellationError(
             503, "Cancellation was saved, but its events could not be published."
         )
+
+
+def remove_waitlists_for_doctor_cancelled_slot(cancellation):
+    doctor_id = int(cancellation["doctor_id"])
+    slot_id = int(cancellation["slot_id"])
+    start_time = slot_key_value(cancellation["slot_start_time"])
+    query = {
+        "KeyConditionExpression": Key("slot_id").eq(slot_id),
+        "ConsistentRead": True,
+    }
+    entries = []
+    while True:
+        page = waitlists_table.query(**query)
+        entries.extend(
+            entry
+            for entry in page.get("Items", [])
+            if int(entry.get("doctor_id", -1)) == doctor_id
+            and slot_key_value(entry["slot_start_time"]) == start_time
+        )
+        last_key = page.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        query["ExclusiveStartKey"] = last_key
+
+    publish_waitlist_removal_events(
+        entries,
+        detail_type="WaitlistRemovedDoctorCancellation",
+        reason="The doctor cancelled this slot, so it is no longer available.",
+    )
+
+    waiting_entries = []
+    for entry in entries:
+        if entry.get("status") == "OFFERED":
+            cancel_active_offer_for_slot(entry, doctor_id, start_time)
+        else:
+            waiting_entries.append(entry)
+
+    if waiting_entries:
+        with waitlists_table.batch_writer() as batch:
+            for entry in waiting_entries:
+                batch.delete_item(
+                    Key={
+                        "slot_id": int(entry["slot_id"]),
+                        "patient_id": int(entry["patient_id"]),
+                    }
+                )
+
+
+def publish_waitlist_removal_events(entries, *, detail_type, reason):
+    for entry in entries:
+        detail = {
+            "notification_id": (
+                f"waitlist-doctor-cancelled-{entry['waitlist_id']}"
+                if detail_type == "WaitlistRemovedDoctorCancellation"
+                else f"waitlist-late-cutoff-{entry['waitlist_id']}"
+            ),
+            "waitlist_id": entry["waitlist_id"],
+            "patient_id": str(entry["patient_id"]),
+            "doctor_id": str(entry["doctor_id"]),
+            "slot_id": str(entry["slot_id"]),
+            "slot_start_time": entry["slot_start_time"],
+            "consultation_type_id": int(entry["consultation_type_id"]),
+            "reason": reason,
+            "status": "REMOVED",
+        }
+        try:
+            result = eventbridge.put_events(
+                Entries=[
+                    {
+                        "EventBusName": EVENT_BUS_NAME,
+                        "Source": "medislot.appointments",
+                        "DetailType": detail_type,
+                        "Detail": json.dumps(detail, separators=(",", ":")),
+                    }
+                ]
+            )
+        except (BotoCoreError, ClientError) as error:
+            logger.exception(
+                "Could not publish waitlist-removal notification: "
+                "waitlist_id=%s event=%s",
+                entry["waitlist_id"],
+                detail_type,
+            )
+            raise CancellationError(
+                503,
+                "The slot was cancelled, but waitlist notifications could not be sent.",
+            ) from error
+        published = result.get("Entries", [])
+        if (
+            result.get("FailedEntryCount", 0)
+            or len(published) != 1
+            or not published[0].get("EventId")
+        ):
+            raise CancellationError(
+                503,
+                "The slot was cancelled, but waitlist notifications could not be sent.",
+            )
+
+
+def cancel_active_offer_for_slot(entry, doctor_id, start_time):
+    waitlist_id = str(entry["waitlist_id"])
+    digest = hashlib.sha256(waitlist_id.encode("utf-8")).hexdigest()
+    offer_id = (int(digest[:16], 16) & ((1 << 63) - 1)) + 1
+    lock_key = f"waitlist-active-offer:{doctor_id}:{start_time}"
+    try:
+        ddb_client.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": WAITLIST_OFFERS_TABLE_NAME,
+                        "Key": {"offer_id": {"N": str(offer_id)}},
+                        "UpdateExpression": "SET #status = :cancelled",
+                        "ConditionExpression": (
+                            "#status = :active AND waitlist_id = :waitlist_id"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":cancelled": {"S": "CANCELLED"},
+                            ":active": {"S": "ACTIVE"},
+                            ":waitlist_id": {"S": waitlist_id},
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": SLOTS_TABLE_NAME,
+                        "Key": {
+                            "doctor_id": {"N": str(doctor_id)},
+                            "slot_start_time": {"S": start_time},
+                        },
+                        "UpdateExpression": (
+                            "SET booked_count = booked_count - :one, "
+                            "version = version + :one"
+                        ),
+                        "ConditionExpression": "booked_count >= :one",
+                        "ExpressionAttributeValues": {":one": {"N": "1"}},
+                    }
+                },
+                {
+                    "Delete": {
+                        "TableName": WAITLIST_TABLE_NAME,
+                        "Key": {
+                            "slot_id": {"N": str(entry["slot_id"])},
+                            "patient_id": {"N": str(entry["patient_id"])},
+                        },
+                        "ConditionExpression": "waitlist_id = :waitlist_id",
+                        "ExpressionAttributeValues": {
+                            ":waitlist_id": {"S": waitlist_id}
+                        },
+                    }
+                },
+                {
+                    "Delete": {
+                        "TableName": IDEMPOTENCY_TABLE_NAME,
+                        "Key": {"idempotency_key": {"S": lock_key}},
+                    }
+                },
+            ]
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != (
+            "TransactionCanceledException"
+        ):
+            raise
+        current = waitlists_table.get_item(
+            Key={
+                "slot_id": int(entry["slot_id"]),
+                "patient_id": int(entry["patient_id"]),
+            },
+            ConsistentRead=True,
+        ).get("Item")
+        if current and current.get("waitlist_id") == waitlist_id:
+            raise
 
 
 def publish_outcome_events(result):

@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 serializer = TypeSerializer()
 client = boto3.client("dynamodb")
 dynamodb = boto3.resource("dynamodb")
+MINIMUM_WAITLIST_NOTICE_MINUTES = 60
 WAITLIST_TABLE = os.environ["WAITLIST_TABLE_NAME"]
 OFFERS_TABLE = os.environ["WAITLIST_OFFERS_TABLE_NAME"]
 SLOTS_TABLE = os.environ["SLOTS_TABLE_NAME"]
@@ -68,6 +69,55 @@ def offer_id_for_waitlist(waitlist_id):
     return (int(digest[:16], 16) & ((1 << 63) - 1)) + 1
 
 
+def within_minimum_notice(start_time, now=None):
+    starts_at = datetime.fromisoformat(slot_key(start_time))
+    return starts_at <= (now or india_now()) + timedelta(
+        minutes=MINIMUM_WAITLIST_NOTICE_MINUTES
+    )
+
+
+def remove_waiting_entries_for_minimum_notice(doctor_id, slot_id, start_time):
+    start_time = slot_key(start_time)
+    entries = [
+        entry
+        for entry in query_slot_waitlist(slot_id)
+        if entry.get("status") == "WAITING"
+        and int(entry.get("doctor_id", -1)) == int(doctor_id)
+        and slot_key(entry["slot_start_time"]) == start_time
+    ]
+    for entry in entries:
+        publish_event(
+            "WaitlistRemovedLateCutoff",
+            {
+                "notification_id": (
+                    f"waitlist-late-cutoff-{entry['waitlist_id']}"
+                ),
+                "waitlist_id": entry["waitlist_id"],
+                "patient_id": str(entry["patient_id"]),
+                "doctor_id": str(doctor_id),
+                "slot_id": str(slot_id),
+                "slot_start_time": start_time,
+                "consultation_type_id": int(entry["consultation_type_id"]),
+                "reason": (
+                    "The appointment is within the 60-minute minimum-notice "
+                    "window or has already started, so a waitlist offer can "
+                    "no longer be made."
+                ),
+                "status": "REMOVED",
+            },
+        )
+    if entries:
+        with waitlists.batch_writer() as batch:
+            for entry in entries:
+                batch.delete_item(
+                    Key={
+                        "slot_id": int(entry["slot_id"]),
+                        "patient_id": int(entry["patient_id"]),
+                    }
+                )
+    return len(entries)
+
+
 def promote_slot(detail):
     doctor_id = int(detail["doctor_id"])
     start_time = slot_key(detail["slot_start_time"])
@@ -97,14 +147,23 @@ def promote_slot(detail):
             slot.get("status"),
         )
         return {"success": True, "offer_id": None, "skipped": "SLOT_INACTIVE"}
-    if datetime.fromisoformat(start_time) <= india_now():
+    if within_minimum_notice(start_time):
+        removed_count = remove_waiting_entries_for_minimum_notice(
+            doctor_id, slot_id, start_time
+        )
         logger.info(
-            "Skipping waitlist promotion for past slot: doctor_id=%s slot_id=%s start_time=%s",
+            "Skipping waitlist promotion inside the minimum-notice window: "
+            "doctor_id=%s slot_id=%s start_time=%s removed_waitlists=%s",
             doctor_id,
             slot_id,
             start_time,
+            removed_count,
         )
-        return {"success": True, "offer_id": None, "skipped": "SLOT_PAST"}
+        return {
+            "success": True,
+            "offer_id": None,
+            "skipped": "MINIMUM_NOTICE_CUTOFF",
+        }
     active_lock_key = active_offer_lock_key(doctor_id, start_time)
     active_lock = client.get_item(
         TableName=IDEMPOTENCY_TABLE,
@@ -298,12 +357,18 @@ def expire_offer(offer):
     doctor_id = int(offer["doctor_id"])
     start_time = slot_key(offer["slot_start_time"])
     queue = query_slot_waitlist(slot_id)
+    inside_minimum_notice = within_minimum_notice(start_time)
+    if inside_minimum_notice:
+        remove_waiting_entries_for_minimum_notice(
+            doctor_id, slot_id, start_time
+        )
     next_entry = (
         next(
             (item for item in queue if item.get("status") == "WAITING"),
             None,
         )
-        if datetime.fromisoformat(start_time) > india_now()
+        if not inside_minimum_notice
+        and datetime.fromisoformat(start_time) > india_now()
         else None
     )
     next_offer = None

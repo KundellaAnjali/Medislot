@@ -38,6 +38,8 @@ Resources:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
+          WAITLIST_TABLE_NAME: !Sub "${EnvironmentName}-waitlist"
+          EVENT_BUS_NAME: default
           PHOTO_BUCKET_NAME:
             Fn::ImportValue: !Sub "${EnvironmentName}-AssetsBucket"
       VpcConfig:

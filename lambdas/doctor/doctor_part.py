@@ -12,19 +12,23 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 from slot_queries import query_slots_in_range
 lambda_client = boto3.client("lambda")
+eventbridge = boto3.client("events")
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
 SLOT_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
+WAITLIST_TABLE_NAME = os.environ["WAITLIST_TABLE_NAME"]
 PHOTO_BUCKET_NAME = os.environ["PHOTO_BUCKET_NAME"]
+EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "default")
 
 ssm = boto3.client("ssm")
 s3 = boto3.client("s3")
 cloudwatch = boto3.client("cloudwatch")
 dynamodb = boto3.resource("dynamodb")
 slots_table = dynamodb.Table(SLOT_TABLE_NAME)
+waitlists_table = dynamodb.Table(WAITLIST_TABLE_NAME)
 parameter_cache = {}
 METRIC_NAMESPACE = "MediSlot/Doctor"
 INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
@@ -573,12 +577,100 @@ def delete_slots_for_blackout(doctor_id, start_utc, end_utc):
             slot_end = parse_india_datetime(slot["slot_end_time"])
 
             if slot_start < end_utc and slot_end > start_utc:
+                delete_waitlists_for_slot(int(slot["slot_id"]))
                 remove_or_block_blackout_slot(doctor_id, slot)
 
         if "LastEvaluatedKey" not in result:
             break
 
         query_args["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+
+
+def delete_waitlists_for_slot(slot_id):
+    query_args = {
+        "KeyConditionExpression": Key("slot_id").eq(slot_id),
+    }
+
+    while True:
+        result = waitlists_table.query(**query_args)
+        entries = result.get("Items", [])
+        if entries:
+            publish_blackout_waitlist_removals(entries)
+            with waitlists_table.batch_writer() as batch:
+                for entry in entries:
+                    batch.delete_item(
+                        Key={
+                            "slot_id": int(entry["slot_id"]),
+                            "patient_id": int(entry["patient_id"]),
+                        }
+                    )
+
+        last_key = result.get("LastEvaluatedKey")
+        if not last_key:
+            return
+        query_args["ExclusiveStartKey"] = last_key
+
+
+def publish_blackout_waitlist_removals(entries):
+    for offset in range(0, len(entries), 10):
+        batch = entries[offset : offset + 10]
+        result = eventbridge.put_events(
+            Entries=[
+                {
+                    "EventBusName": EVENT_BUS_NAME,
+                    "Source": "medislot.appointments",
+                    "DetailType": "WaitlistRemovedBlackout",
+                    "Detail": json.dumps(
+                        {
+                            "notification_id": (
+                                f"waitlist-blackout-removed-{entry['waitlist_id']}"
+                            ),
+                            "waitlist_id": entry["waitlist_id"],
+                            "patient_id": str(entry["patient_id"]),
+                            "doctor_id": str(entry["doctor_id"]),
+                            "slot_id": str(entry["slot_id"]),
+                            "slot_start_time": entry["slot_start_time"],
+                            "consultation_type_id": int(
+                                entry["consultation_type_id"]
+                            ),
+                            "reason": (
+                                "The doctor is unavailable due to a scheduled blackout."
+                            ),
+                            "status": "REMOVED",
+                        },
+                        separators=(",", ":"),
+                    ),
+                }
+                for entry in batch
+            ],
+        )
+        published_entries = result.get("Entries", [])
+        failed_count = result.get("FailedEntryCount", 0)
+        if (
+            failed_count
+            or len(published_entries) != len(batch)
+            or any(
+                entry.get("ErrorCode") or not entry.get("EventId")
+                for entry in published_entries
+            )
+        ):
+            failures = [
+                entry
+                for entry in published_entries
+                if entry.get("ErrorCode") or not entry.get("EventId")
+            ]
+            logger.error(
+                "Could not publish blackout waitlist removal notifications: "
+                "failed_count=%s expected_count=%s returned_count=%s failures=%s",
+                failed_count,
+                len(batch),
+                len(published_entries),
+                failures,
+            )
+            raise RuntimeError(
+                "Could not publish all blackout waitlist removal notifications."
+            )
+
 
 def route_doctor_api(event):
     user_id = get_actor(event)

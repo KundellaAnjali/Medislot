@@ -202,8 +202,20 @@
                 <article class="patient-appointment-card">
                   <div class="patient-appointment-details">
                     <div class="appointment-card-heading"><div><span class="schedule-field-label">Joined</span><h3>{{ waitlist.joined_at[:10] }}</h3></div><span class="status-badge {{ 'status-booked' if waitlist.status == 'OFFERED' else 'status-pending' }}">{{ waitlist.status|title }}</span></div>
+                    <p><strong>Doctor</strong><span class="waitlist-doctor-details">
+                      <button class="patient-doctor-profile-button waitlist-doctor-tooltip-trigger" type="button" aria-describedby="waitlist-doctor-tooltip-{{ waitlist.waitlist_id }}">Dr. {{ waitlist.doctor_name or 'Not available' }}</button>
+                      <span class="waitlist-doctor-tooltip" id="waitlist-doctor-tooltip-{{ waitlist.waitlist_id }}" role="tooltip">
+                        <strong>Dr. {{ waitlist.doctor_name or 'Not available' }}</strong>
+                        <span>Doctor ID: {{ waitlist.doctor_id }}</span>
+                        <span>Specialization: {{ waitlist.specialization or 'Not available' }}</span>
+                        <span>Hospital: {{ waitlist.hospital or 'Not available' }}</span>
+                        <span>Consultation: {{ waitlist.consultation_type or 'Not available' }}</span>
+                        <span>Fee: {% if waitlist.fee is not none %}INR {{ '%.2f'|format(waitlist.fee|float) }}{% else %}Not available{% endif %}</span>
+                      </span>
+                    </span></p>
                     <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ waitlist.slot_start_time }}" data-india-datetime="{{ waitlist.slot_start_time }}">{{ waitlist.slot_start_time }}</time></p>
-                    <p><strong>Consultation</strong><span>{{ waitlist.consultation_type_id }}</span></p>
+                    <p><strong>Consultation</strong><span>{{ waitlist.consultation_type or 'Not available' }}</span></p>
+                    <p><strong>Fee</strong><span>{% if waitlist.fee is not none %}INR {{ '%.2f'|format(waitlist.fee|float) }}{% else %}Not available{% endif %}</span></p>
                   </div>
                   {% if waitlist.status == 'WAITING' %}
                     <form method="post" action="{{ url_for('leave_patient_waitlist', waitlist_id=waitlist.waitlist_id) }}" data-confirm-message="Leave this appointment waitlist?">

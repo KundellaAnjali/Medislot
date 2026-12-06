@@ -37,6 +37,9 @@ NOTIFICATION_TITLES = {
     "WaitlistJoined": "Waitlist confirmation",
     "WaitlistLeft": "Waitlist update",
     "WaitlistPromotionAccepted": "Waitlist offer accepted",
+    "WaitlistRemovedBlackout": "Waitlist cancelled: doctor unavailable",
+    "WaitlistRemovedLateCutoff": "Waitlist entry removed: appointment too soon",
+    "WaitlistRemovedDoctorCancellation": "Waitlist cancelled: doctor cancelled slot",
 }
 
 
@@ -60,6 +63,7 @@ def format_email_message(payload):
     fields = (
         ("Appointment ID", "appointment_id"),
         ("Doctor", "doctor_name"),
+        ("Doctor ID", "doctor_id"),
         ("Specialization", "specialization"),
         ("Consultation", "consultation_type"),
         ("Fee", "fee"),
@@ -76,6 +80,7 @@ def format_email_message(payload):
         ("Refund reason", "refund_reason"),
         ("Reminder", "reminder_hours"),
         ("Waitlist offer ID", "offer_id"),
+        ("Reason", "reason"),
     )
     for label, key in fields:
         value = detail.get(key)

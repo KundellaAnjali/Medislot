@@ -250,7 +250,8 @@ def patient_has_active_booking(patient_id, doctor_id, slot_id):
 
 
 def list_waitlists(patient_id):
-    return {"waitlists": active_waitlists_for_patient(patient_id, india_now())}
+    waitlists = active_waitlists_for_patient(patient_id, india_now())
+    return {"waitlists": enrich_waitlist_details(waitlists)}
 
 
 def active_waitlists_for_patient(patient_id, now):
@@ -260,6 +261,92 @@ def active_waitlists_for_patient(patient_id, now):
         if item.get("status") in {"WAITING", "OFFERED"}
         and datetime.fromisoformat(slot_key(item["slot_start_time"])) > now
     ]
+
+
+def enrich_waitlist_details(waitlist_items):
+    if not waitlist_items:
+        return waitlist_items
+
+    conditions = []
+    parameters = []
+    for item in waitlist_items:
+        conditions.append(
+            "(d.doctor_id = %s AND ct.consultation_type_id = %s)"
+        )
+        parameters.extend(
+            (int(item["doctor_id"]), int(item["consultation_type_id"]))
+        )
+
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT d.doctor_id,
+                       TRIM(CONCAT_WS(' ', d.first_name, d.last_name))
+                           AS doctor_name,
+                       GROUP_CONCAT(
+                           DISTINCT s.specialization_name
+                           ORDER BY s.specialization_name
+                           SEPARATOR ', '
+                       ) AS specialization,
+                       h.hospital_name AS hospital,
+                       ct.consultation_type_id,
+                       ct.consultation_name AS consultation_type,
+                       dct.fee
+                FROM doctors d
+                LEFT JOIN hospitals h ON h.hospital_id = d.hospital_id
+                LEFT JOIN doctor_specializations ds
+                  ON ds.doctor_id = d.doctor_id
+                LEFT JOIN specializations s
+                  ON s.specialization_id = ds.specialization_id
+                LEFT JOIN doctor_consulting_types dct
+                  ON dct.doctor_id = d.doctor_id
+                LEFT JOIN consultation_types ct
+                  ON ct.consultation_type_id = dct.consultation_type_id
+                WHERE {" OR ".join(conditions)}
+                GROUP BY d.doctor_id, d.first_name, d.last_name,
+                         h.hospital_name, ct.consultation_type_id,
+                         ct.consultation_name, dct.fee
+                """,
+                tuple(parameters),
+            )
+            details_by_pair = {
+                (int(row["doctor_id"]), int(row["consultation_type_id"])): row
+                for row in cursor.fetchall()
+                if row["consultation_type_id"] is not None
+            }
+    finally:
+        connection.close()
+
+    for item in waitlist_items:
+        pair = (int(item["doctor_id"]), int(item["consultation_type_id"]))
+        details = details_by_pair.get(pair)
+        if details is None:
+            logger.warning(
+                "Doctor or consultation details were not found for waitlist_id=%s",
+                item.get("waitlist_id"),
+            )
+            item.update(
+                {
+                    "doctor_name": None,
+                    "specialization": None,
+                    "hospital": None,
+                    "consultation_type": None,
+                    "fee": None,
+                }
+            )
+            continue
+        item.update(
+            {
+                "doctor_name": details["doctor_name"],
+                "specialization": details["specialization"],
+                "hospital": details["hospital"],
+                "consultation_type": details["consultation_type"],
+                "fee": details["fee"],
+            }
+        )
+    return waitlist_items
 
 
 def leave_waitlist(patient_id, waitlist_id):

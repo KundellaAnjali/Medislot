@@ -1265,8 +1265,45 @@ input:focus, select:focus {
 
 .patient-waitlist-panel { margin-bottom: 18px; }
 .patient-waitlist-panel .patient-appointment-card { align-items: center; }
+.patient-waitlist-panel .patient-appointment-card:hover { position: relative; z-index: 3; }
 .patient-waitlist-panel .patient-appointment-card form { margin: 0; }
 .patient-waitlist-panel .patient-appointment-card form .button { min-width: 150px; }
+.waitlist-doctor-details {
+  position: relative;
+  display: inline-flex;
+}
+.waitlist-doctor-details:hover,
+.waitlist-doctor-details:focus-within {
+  z-index: 2;
+}
+.waitlist-doctor-tooltip {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 10px);
+  left: 0;
+  display: none;
+  width: min(290px, calc(100vw - 48px));
+  gap: 7px;
+  padding: 14px 16px;
+  border: 1px solid #dce8e2;
+  border-radius: 11px;
+  color: #52646a;
+  background: #fff;
+  box-shadow: 0 14px 38px rgb(22 55 46 / 18%);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.waitlist-doctor-details:hover .waitlist-doctor-tooltip,
+.waitlist-doctor-details:focus-within .waitlist-doctor-tooltip {
+  display: grid;
+}
+.waitlist-doctor-tooltip strong {
+  padding-bottom: 5px;
+  border-bottom: 1px solid #edf1ef;
+  color: #24373d;
+  font-size: 13px;
+}
 .patient-dashboard-page #patient-waitlists-view { scroll-margin-top: 94px; }
 
 @media (max-width: 680px) {

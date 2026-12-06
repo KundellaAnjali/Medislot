@@ -128,6 +128,8 @@ Resources:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
           IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
+          WAITLIST_TABLE_NAME: !Sub "${EnvironmentName}-waitlist"
+          WAITLIST_OFFERS_TABLE_NAME: !Sub "${EnvironmentName}-waitlist-offers"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -554,6 +556,9 @@ Resources:
           - WaitlistJoined
           - WaitlistLeft
           - WaitlistPromotionAccepted
+          - WaitlistRemovedBlackout
+          - WaitlistRemovedLateCutoff
+          - WaitlistRemovedDoctorCancellation
           - AppointmentReminder
       State: ENABLED
       Targets:
