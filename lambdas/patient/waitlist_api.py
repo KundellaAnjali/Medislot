@@ -2,7 +2,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -250,49 +250,8 @@ def patient_has_active_booking(patient_id, doctor_id, slot_id):
 
 
 def list_waitlists(patient_id):
-    now = india_now()
-    remove_waitlists_inside_minimum_notice(patient_id, now)
-    waitlists = active_waitlists_for_patient(patient_id, now)
+    waitlists = active_waitlists_for_patient(patient_id, india_now())
     return {"waitlists": enrich_waitlist_details(waitlists)}
-
-
-def remove_waitlists_inside_minimum_notice(patient_id, now):
-    cutoff = now + timedelta(minutes=60)
-    entries = [
-        item
-        for item in query_patient_waitlists(patient_id)
-        if item.get("status") == "WAITING"
-        and datetime.fromisoformat(slot_key(item["slot_start_time"])) <= cutoff
-    ]
-    for entry in entries:
-        publish_event(
-            "WaitlistRemovedLateCutoff",
-            {
-                "notification_id": f"waitlist-late-cutoff-{entry['waitlist_id']}",
-                "waitlist_id": entry["waitlist_id"],
-                "patient_id": str(patient_id),
-                "doctor_id": str(entry["doctor_id"]),
-                "slot_id": str(entry["slot_id"]),
-                "slot_start_time": slot_key(entry["slot_start_time"]),
-                "consultation_type_id": int(entry["consultation_type_id"]),
-                "reason": (
-                    "The appointment is within the 60-minute minimum-notice "
-                    "window or has already started, so a waitlist offer can "
-                    "no longer be made."
-                ),
-                "status": "REMOVED",
-            },
-        )
-    if entries:
-        with waitlists.batch_writer() as batch:
-            for entry in entries:
-                batch.delete_item(
-                    Key={
-                        "slot_id": int(entry["slot_id"]),
-                        "patient_id": int(patient_id),
-                    }
-                )
-    return len(entries)
 
 
 def active_waitlists_for_patient(patient_id, now):
