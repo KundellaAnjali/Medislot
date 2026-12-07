@@ -636,7 +636,7 @@ def deactivate_slot(doctor_id, slot_start_time):
             raise AppointmentRepositoryError(
                 503, "The appointment slot could not be located for cancellation."
             )
-        if int(slot.get("status", 0)) != 1:
+        if slot.get("doctor_cancelled") and int(slot.get("status", 0)) == 0:
             return
         try:
             slots_table.update_item(
@@ -644,12 +644,15 @@ def deactivate_slot(doctor_id, slot_start_time):
                     "doctor_id": doctor_id,
                     "slot_start_time": slot_key_value(slot_start_time),
                 },
-                UpdateExpression="SET #status = :inactive, version = version + :one",
-                ConditionExpression="#status = :active AND version = :version",
+                UpdateExpression=(
+                    "SET #status = :inactive, doctor_cancelled = :cancelled, "
+                    "version = version + :one"
+                ),
+                ConditionExpression="version = :version",
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={
                     ":inactive": 0,
-                    ":active": 1,
+                    ":cancelled": True,
                     ":version": int(slot["version"]),
                     ":one": 1,
                 },

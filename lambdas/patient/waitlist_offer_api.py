@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 import uuid
 from datetime import datetime
 
@@ -24,6 +25,7 @@ try:
         slot_key,
         utc_now,
     )
+    from .waitlist_workflow import expire_offer
 except ImportError:
     from appointment_repository import get_connection
     from milestone6_common import (
@@ -39,6 +41,7 @@ except ImportError:
         slot_key,
         utc_now,
     )
+    from waitlist_workflow import expire_offer
 
 
 logger = logging.getLogger()
@@ -74,11 +77,40 @@ def lambda_handler(event, context):
             return response(404, {"message": "Patient profile was not found."})
         method = event.get("httpMethod", "").upper()
         if method == "GET":
-            result = offers.query(
-                IndexName="PatientIdIndex",
-                KeyConditionExpression=Key("patient_id").eq(patient_id),
+            query = {
+                "IndexName": "PatientIdIndex",
+                "KeyConditionExpression": Key("patient_id").eq(patient_id),
+            }
+            patient_offers = []
+            while True:
+                result = offers.query(**query)
+                patient_offers.extend(result.get("Items", []))
+                last_key = result.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                query["ExclusiveStartKey"] = last_key
+
+            now = int(time.time())
+            for offer in patient_offers:
+                if (
+                    offer.get("status") == "ACTIVE"
+                    and int(offer.get("expires_at", 0)) <= now
+                ):
+                    expire_offer(offer)
+
+            return response(
+                200,
+                {
+                    "offers": [
+                        offer
+                        for offer in patient_offers
+                        if not (
+                            offer.get("status") == "ACTIVE"
+                            and int(offer.get("expires_at", 0)) <= now
+                        )
+                    ]
+                },
             )
-            return response(200, {"offers": result.get("Items", [])})
         if method == "POST":
             path_id = (event.get("pathParameters") or {}).get("offer_id", "")
             if not re.fullmatch(r"[1-9][0-9]{0,18}", str(path_id)):

@@ -243,7 +243,8 @@ def materialize_for_doctor_day(
                             UpdateExpression="SET #status = :active",
                             ConditionExpression=(
                                 "attribute_exists(slot_start_time) "
-                                "AND #status = :blocked"
+                                "AND #status = :blocked "
+                                "AND attribute_not_exists(doctor_cancelled)"
                             ),
                             ExpressionAttributeNames={"#status": "status"},
                             ExpressionAttributeValues={

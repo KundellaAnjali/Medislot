@@ -209,8 +209,6 @@
                         <span>Doctor ID: {{ waitlist.doctor_id }}</span>
                         <span>Specialization: {{ waitlist.specialization or 'Not available' }}</span>
                         <span>Hospital: {{ waitlist.hospital or 'Not available' }}</span>
-                        <span>Consultation: {{ waitlist.consultation_type or 'Not available' }}</span>
-                        <span>Fee: {% if waitlist.fee is not none %}INR {{ '%.2f'|format(waitlist.fee|float) }}{% else %}Not available{% endif %}</span>
                       </span>
                     </span></p>
                     <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ waitlist.slot_start_time }}" data-india-datetime="{{ waitlist.slot_start_time }}">{{ waitlist.slot_start_time }}</time></p>
@@ -565,6 +563,7 @@
         }).format(parsed) + ' IST';
       }
     });
+    let nextOfferExpiry = Infinity;
     document.querySelectorAll('[data-offer-expiry]').forEach(element => {
       const parsed = new Date(Number(element.dataset.offerExpiry) * 1000);
       if (!Number.isNaN(parsed.getTime())) {
@@ -572,8 +571,17 @@
           day: '2-digit', month: 'short', year: 'numeric',
           hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
         }).format(parsed) + ' IST';
+        if (parsed.getTime() > Date.now()) {
+          nextOfferExpiry = Math.min(nextOfferExpiry, parsed.getTime());
+        }
       }
     });
+    if (Number.isFinite(nextOfferExpiry)) {
+      window.setTimeout(
+        () => window.location.reload(),
+        nextOfferExpiry - Date.now() + 1000
+      );
+    }
     document.querySelector('[data-refresh-waitlists]')?.addEventListener('click', () => window.location.reload());
 
     const patientCancelDialog = document.getElementById('patient-cancel-dialog');

@@ -404,12 +404,11 @@
                         {% endif %}
                         {% if not appointment.is_past %}
                           <form method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-cancel-form" data-doctor-appointment-cancel-form>
-                            <input type="hidden" name="cancel_scope" value="single_appointment">
                             <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
                             <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
                             <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
                             <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
-                            <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Appointment</button>
+                            <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Slot</button>
                           </form>
                         {% endif %}
                       {% endif %}
@@ -451,7 +450,7 @@
             <div><p class="eyebrow">Please confirm</p><h2 id="doctor-appointment-cancel-title">Cancel appointment?</h2></div>
             <button class="icon-button" type="button" data-close-doctor-cancel aria-label="Close cancellation dialog">&times;</button>
           </div>
-          <p class="cancel-warning">Are you sure you want to cancel this appointment?</p>
+          <p class="cancel-warning">This will deactivate the slot and cancel every appointment booked for it, including this appointment. A refund record and cancellation email will be sent to each affected patient, and waitlist entries for this slot will be removed.</p>
           <div class="schedule-dialog-actions">
             <button class="button secondary" type="button" data-close-doctor-cancel>Close</button>
             <button class="button danger-button" type="button" id="confirm-doctor-appointment-cancel">Confirm</button>

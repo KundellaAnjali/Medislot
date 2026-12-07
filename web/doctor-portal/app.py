@@ -1470,42 +1470,10 @@ def cancel_patient_appointment(appointment_id):
 @doctor_required
 @with_api_errors
 def cancel_doctor_appointment(appointment_id):
-    single_appointment = (
-        request.form.get("cancel_scope") == "single_appointment"
-    )
     api_request(
         "POST",
         f"/appointments/{appointment_id}/cancel",
-        json_body={"single_appointment": True} if single_appointment else None,
     )
-    if single_appointment:
-        flash(f"Appointment {appointment_id} cancelled.", "success")
-        status_filter = request.form.get("appointments_status", "all")
-        if status_filter not in {
-            "all",
-            "booked",
-            "cancelled",
-            "completed",
-            "no_show",
-        }:
-            status_filter = "all"
-        try:
-            appointments_offset = max(
-                int(request.form.get("appointments_offset", "0")),
-                0,
-            )
-        except ValueError:
-            appointments_offset = 0
-        return redirect(
-            url_for(
-                "doctor_dashboard",
-                view="appointments-view",
-                appointments_offset=appointments_offset,
-                appointments_date=request.form.get("appointments_date", "") or None,
-                appointments_status=status_filter,
-                appointments_search=request.form.get("appointments_search", "") or None,
-            )
-        )
     flash(
         "The slot and all appointments booked for it have been cancelled.",
         "success",
