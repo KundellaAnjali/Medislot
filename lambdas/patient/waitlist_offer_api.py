@@ -26,6 +26,7 @@ try:
         utc_now,
     )
     from .waitlist_workflow import expire_offer
+    from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
     from appointment_repository import get_connection
     from milestone6_common import (
@@ -42,6 +43,7 @@ except ImportError:
         utc_now,
     )
     from waitlist_workflow import expire_offer
+    from waitlist_capacity import capacity_token_delete_action
 
 
 logger = logging.getLogger()
@@ -283,62 +285,72 @@ def commit_offer(offer, appointment_id, transaction_id):
     slot_id = int(offer["slot_id"])
     start_time = slot_key(offer["slot_start_time"])
     lock_key = active_offer_lock_key(doctor_id, start_time)
+    entry = waitlists.get_item(
+        Key={"slot_id": slot_id, "patient_id": patient_id},
+        ConsistentRead=True,
+    ).get("Item")
+    if not entry or entry.get("waitlist_id") != offer["waitlist_id"]:
+        raise OfferError(409, "Waitlist entry is no longer active.")
+    transact_items = [
+        {
+            "Update": {
+                "TableName": SLOTS_TABLE,
+                "Key": {
+                    "doctor_id": {"N": str(doctor_id)},
+                    "slot_start_time": {"S": start_time},
+                },
+                "UpdateExpression": (
+                    "SET version = version + :one"
+                ),
+                "ConditionExpression": "booked_count >= :one",
+                "ExpressionAttributeValues": {
+                    ":one": {"N": "1"},
+                },
+            }
+        },
+        {
+            "Delete": {
+                "TableName": IDEMPOTENCY_TABLE,
+                "Key": {"idempotency_key": {"S": lock_key}},
+                "ConditionExpression": "attribute_exists(idempotency_key)",
+            }
+        },
+        {
+            "Update": {
+                "TableName": OFFERS_TABLE,
+                "Key": {"offer_id": {"N": str(offer_id)}},
+                "UpdateExpression": "SET #status = :accepted, appointment_id = :appointment_id",
+                "ConditionExpression": (
+                    "#status = :active AND patient_id = :patient_id "
+                    "AND expires_at > :now"
+                ),
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {
+                    ":accepted": {"S": "ACCEPTED"},
+                    ":active": {"S": "ACTIVE"},
+                    ":patient_id": {"N": str(patient_id)},
+                    ":appointment_id": {"N": str(appointment_id)},
+                    ":now": {"N": str(int(utc_now().timestamp()))},
+                },
+            }
+        },
+        {
+            "Delete": {
+                "TableName": WAITLIST_TABLE,
+                "Key": {
+                    "slot_id": {"N": str(slot_id)},
+                    "patient_id": {"N": str(patient_id)},
+                },
+                "ConditionExpression": "waitlist_id = :waitlist_id",
+                "ExpressionAttributeValues": {
+                    ":waitlist_id": {"S": offer["waitlist_id"]}
+                },
+            }
+        },
+    ]
+    token_delete = capacity_token_delete_action(entry, WAITLIST_TABLE)
+    if token_delete:
+        transact_items.append(token_delete)
     client.transact_write_items(
-        TransactItems=[
-            {
-                "Update": {
-                    "TableName": SLOTS_TABLE,
-                    "Key": {
-                        "doctor_id": {"N": str(doctor_id)},
-                        "slot_start_time": {"S": start_time},
-                    },
-                    "UpdateExpression": (
-                        "SET version = version + :one"
-                    ),
-                    "ConditionExpression": "booked_count >= :one",
-                    "ExpressionAttributeValues": {
-                        ":one": {"N": "1"},
-                    },
-                }
-            },
-            {
-                "Delete": {
-                    "TableName": IDEMPOTENCY_TABLE,
-                    "Key": {"idempotency_key": {"S": lock_key}},
-                    "ConditionExpression": "attribute_exists(idempotency_key)",
-                }
-            },
-            {
-                "Update": {
-                    "TableName": OFFERS_TABLE,
-                    "Key": {"offer_id": {"N": str(offer_id)}},
-                    "UpdateExpression": "SET #status = :accepted, appointment_id = :appointment_id",
-                    "ConditionExpression": (
-                        "#status = :active AND patient_id = :patient_id "
-                        "AND expires_at > :now"
-                    ),
-                    "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {
-                        ":accepted": {"S": "ACCEPTED"},
-                        ":active": {"S": "ACTIVE"},
-                        ":patient_id": {"N": str(patient_id)},
-                        ":appointment_id": {"N": str(appointment_id)},
-                        ":now": {"N": str(int(utc_now().timestamp()))},
-                    },
-                }
-            },
-            {
-                "Delete": {
-                    "TableName": WAITLIST_TABLE,
-                    "Key": {
-                        "slot_id": {"N": str(slot_id)},
-                        "patient_id": {"N": str(patient_id)},
-                    },
-                    "ConditionExpression": "waitlist_id = :waitlist_id",
-                    "ExpressionAttributeValues": {
-                        ":waitlist_id": {"S": offer["waitlist_id"]}
-                    },
-                }
-            },
-        ]
+        TransactItems=transact_items
     )

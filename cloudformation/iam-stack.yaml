@@ -276,6 +276,7 @@ Resources:
                 Action:
                   - dynamodb:Query
                   - dynamodb:BatchWriteItem
+                  - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
 
@@ -390,6 +391,7 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:BatchWriteItem
                   - dynamodb:DeleteItem
+                  - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
               - Effect: Allow

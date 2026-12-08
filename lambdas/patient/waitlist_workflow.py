@@ -10,8 +10,10 @@ from botocore.exceptions import ClientError
 
 try:
     from .milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
+    from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
     from milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
+    from waitlist_capacity import capacity_token_delete_action
 
 
 logger = logging.getLogger(__name__)
@@ -107,14 +109,33 @@ def remove_waiting_entries_for_minimum_notice(doctor_id, slot_id, start_time):
             },
         )
     if entries:
-        with waitlists.batch_writer() as batch:
-            for entry in entries:
-                batch.delete_item(
-                    Key={
-                        "slot_id": int(entry["slot_id"]),
-                        "patient_id": int(entry["patient_id"]),
+        for entry in entries:
+            transaction = [
+                {
+                    "Delete": {
+                        "TableName": WAITLIST_TABLE,
+                        "Key": {
+                            "slot_id": {"N": str(int(entry["slot_id"]))},
+                            "patient_id": {
+                                "N": str(int(entry["patient_id"]))
+                            },
+                        },
+                        "ConditionExpression": (
+                            "waitlist_id = :waitlist_id "
+                            "AND #status = :waiting"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":waitlist_id": {"S": str(entry["waitlist_id"])},
+                            ":waiting": {"S": "WAITING"},
+                        },
                     }
-                )
+                }
+            ]
+            token_delete = capacity_token_delete_action(entry, WAITLIST_TABLE)
+            if token_delete:
+                transaction.append(token_delete)
+            client.transact_write_items(TransactItems=transaction)
     return len(entries)
 
 
@@ -442,6 +463,20 @@ def expire_offer(offer):
             }
         },
     ]
+    offered_entry = next(
+        (
+            entry
+            for entry in queue
+            if entry.get("waitlist_id") == offer["waitlist_id"]
+        ),
+        None,
+    )
+    if offered_entry:
+        token_delete = capacity_token_delete_action(
+            offered_entry, WAITLIST_TABLE
+        )
+        if token_delete:
+            transact_items.append(token_delete)
     if next_offer:
         now = utc_now()
         transact_items.extend(

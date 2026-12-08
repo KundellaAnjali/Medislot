@@ -596,14 +596,65 @@ def delete_waitlists_for_slot(slot_id):
         entries = result.get("Items", [])
         if entries:
             publish_blackout_waitlist_removals(entries)
-            with waitlists_table.batch_writer() as batch:
-                for entry in entries:
-                    batch.delete_item(
-                        Key={
-                            "slot_id": int(entry["slot_id"]),
-                            "patient_id": int(entry["patient_id"]),
+            for entry in entries:
+                transaction = [
+                    {
+                        "Delete": {
+                            "TableName": WAITLIST_TABLE_NAME,
+                            "Key": {
+                                "slot_id": {
+                                    "N": str(int(entry["slot_id"]))
+                                },
+                                "patient_id": {
+                                    "N": str(int(entry["patient_id"]))
+                                },
+                            },
+                            "ConditionExpression": (
+                                "waitlist_id = :waitlist_id"
+                            ),
+                            "ExpressionAttributeValues": {
+                                ":waitlist_id": {
+                                    "S": str(entry["waitlist_id"])
+                                },
+                            },
+                        }
+                    }
+                ]
+                token_slot_id = entry.get("capacity_token_slot_id")
+                if token_slot_id is not None:
+                    transaction.append(
+                        {
+                            "Delete": {
+                                "TableName": WAITLIST_TABLE_NAME,
+                                "Key": {
+                                    "slot_id": {
+                                        "N": str(int(token_slot_id))
+                                    },
+                                    "patient_id": {
+                                        "N": str(int(entry["patient_id"]))
+                                    },
+                                },
+                                "ConditionExpression": (
+                                    "waitlist_id = :waitlist_id "
+                                    "AND #status = :reserved"
+                                ),
+                                "ExpressionAttributeNames": {
+                                    "#status": "status"
+                                },
+                                "ExpressionAttributeValues": {
+                                    ":waitlist_id": {
+                                        "S": str(entry["waitlist_id"])
+                                    },
+                                    ":reserved": {
+                                        "S": "CAPACITY_RESERVED"
+                                    },
+                                },
+                            }
                         }
                     )
+                waitlists_table.meta.client.transact_write_items(
+                    TransactItems=transaction
+                )
 
         last_key = result.get("LastEvaluatedKey")
         if not last_key:

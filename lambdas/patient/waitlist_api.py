@@ -20,6 +20,14 @@ try:
         publish_event,
         slot_key,
     )
+    from .waitlist_capacity import (
+        MAX_ACTIVE_WAITLISTS,
+        capacity_token_delete_action,
+        capacity_token_item,
+        capacity_token_slot_id,
+        release_stale_capacity_token,
+        reserve_existing_capacity,
+    )
 except ImportError:
     from milestone6_common import (
         parse_body,
@@ -31,6 +39,14 @@ except ImportError:
         publish_event,
         slot_key,
     )
+    from waitlist_capacity import (
+        MAX_ACTIVE_WAITLISTS,
+        capacity_token_delete_action,
+        capacity_token_item,
+        capacity_token_slot_id,
+        release_stale_capacity_token,
+        reserve_existing_capacity,
+    )
 
 
 logger = logging.getLogger()
@@ -40,7 +56,6 @@ client = boto3.client("dynamodb")
 serializer = TypeSerializer()
 WAITLIST_TABLE = os.environ["WAITLIST_TABLE_NAME"]
 SLOTS_TABLE = os.environ["SLOTS_TABLE_NAME"]
-MAX_ACTIVE_WAITLISTS = 5
 waitlists = dynamodb.Table(WAITLIST_TABLE)
 slots = dynamodb.Table(SLOTS_TABLE)
 
@@ -140,11 +155,18 @@ def join_waitlist(patient_id, body):
             409,
             "You already have an active appointment for this slot.",
         )
-    if len(active_waitlists_for_patient(patient_id, now)) >= MAX_ACTIVE_WAITLISTS:
+    active_entries = active_waitlists_for_patient(patient_id, now)
+    if len(active_entries) >= MAX_ACTIVE_WAITLISTS:
         raise WaitlistError(
             409,
-            f"You can have at most {MAX_ACTIVE_WAITLISTS} active waitlists at a time.",
+            f"You have reached the limit of {MAX_ACTIVE_WAITLISTS} active waitlists.",
         )
+    for entry in active_entries:
+        reserve_existing_capacity(
+            client, WAITLIST_TABLE, waitlists, entry, now
+        )
+
+    available_index = get_available_capacity_index(patient_id, now)
 
     waitlist_id = uuid.uuid4().hex
     joined_at = now.isoformat(timespec="microseconds") + "#" + waitlist_id
@@ -160,50 +182,100 @@ def join_waitlist(patient_id, body):
         "slot_start_time": start_time,
         "consultation_type_id": consultation_type_id,
         "status": "WAITING",
+        "capacity_token_slot_id": capacity_token_slot_id(
+            patient_id, available_index
+        ),
+        "capacity_token_index": available_index,
     }
-    try:
-        client.transact_write_items(
-            TransactItems=[
-                {
-                    "Put": {
-                        "TableName": WAITLIST_TABLE,
-                        "Item": {name: av(value) for name, value in waitlist_item.items()},
-                        "ConditionExpression": "attribute_not_exists(slot_id)",
-                    }
-                },
-                {
-                    "ConditionCheck": {
-                        "TableName": SLOTS_TABLE,
-                        "Key": {
-                            "doctor_id": {"N": str(doctor_id)},
-                            "slot_start_time": {"S": start_time},
-                        },
-                        "ConditionExpression": (
-                            "#status = :active AND booked_count >= #capacity"
-                        ),
-                        "ExpressionAttributeNames": {
-                            "#status": "status",
-                            "#capacity": "capacity",
-                        },
-                        "ExpressionAttributeValues": {
-                            ":active": {"N": "1"},
-                        },
-                    }
-                },
-            ]
+    for _ in range(MAX_ACTIVE_WAITLISTS):
+        waitlist_item["capacity_token_slot_id"] = capacity_token_slot_id(
+            patient_id, available_index
         )
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") != "TransactionCanceledException":
-            raise
-        existing = waitlists.get_item(
-            Key={"slot_id": slot_id, "patient_id": patient_id},
-            ConsistentRead=True,
-        ).get("Item")
-        if existing:
-            raise WaitlistError(409, "You are already waitlisted for this slot.") from error
+        waitlist_item["capacity_token_index"] = available_index
+        capacity_token = capacity_token_item(
+            patient_id, slot_id, waitlist_id, available_index
+        )
+        try:
+            client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": WAITLIST_TABLE,
+                            "Item": {
+                                name: av(value)
+                                for name, value in waitlist_item.items()
+                            },
+                            "ConditionExpression": "attribute_not_exists(slot_id)",
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": WAITLIST_TABLE,
+                            "Item": {
+                                name: av(value)
+                                for name, value in capacity_token.items()
+                            },
+                            "ConditionExpression": "attribute_not_exists(slot_id)",
+                        }
+                    },
+                    {
+                        "ConditionCheck": {
+                            "TableName": SLOTS_TABLE,
+                            "Key": {
+                                "doctor_id": {"N": str(doctor_id)},
+                                "slot_start_time": {"S": start_time},
+                            },
+                            "ConditionExpression": (
+                                "#status = :active AND booked_count >= #capacity"
+                            ),
+                            "ExpressionAttributeNames": {
+                                "#status": "status",
+                                "#capacity": "capacity",
+                            },
+                            "ExpressionAttributeValues": {
+                                ":active": {"N": "1"},
+                            },
+                        }
+                    },
+                ]
+            )
+            break
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != (
+                "TransactionCanceledException"
+            ):
+                raise
+            existing = waitlists.get_item(
+                Key={"slot_id": slot_id, "patient_id": patient_id},
+                ConsistentRead=True,
+            ).get("Item")
+            if existing:
+                raise WaitlistError(
+                    409, "You are already waitlisted for this slot."
+                ) from error
+            occupied_token = client.get_item(
+                TableName=WAITLIST_TABLE,
+                Key={
+                    "slot_id": {
+                        "N": str(
+                            capacity_token_slot_id(patient_id, available_index)
+                        )
+                    },
+                    "patient_id": {"N": str(patient_id)},
+                },
+                ConsistentRead=True,
+            ).get("Item")
+            if not occupied_token:
+                raise WaitlistError(
+                    409,
+                    "The slot is no longer full or has changed. Refresh availability.",
+                ) from error
+            available_index = get_available_capacity_index(patient_id, now)
+    else:
         raise WaitlistError(
-            409, "The slot is no longer full or has changed. Refresh availability."
-        ) from error
+            409,
+            f"You have reached the limit of {MAX_ACTIVE_WAITLISTS} active waitlists.",
+        )
     publish_event(
         "WaitlistJoined",
         {
@@ -222,6 +294,47 @@ def join_waitlist(patient_id, body):
         "status": "WAITING",
         "joined_at": joined_at,
     }
+
+
+def get_patient_capacity_tokens(patient_id):
+    tokens = []
+    for index in range(MAX_ACTIVE_WAITLISTS):
+        token = client.get_item(
+            TableName=WAITLIST_TABLE,
+            Key={
+                "slot_id": {
+                    "N": str(capacity_token_slot_id(patient_id, index))
+                },
+                "patient_id": {"N": str(int(patient_id))},
+            },
+            ConsistentRead=True,
+        ).get("Item")
+        if token:
+            tokens.append(token)
+    return tokens
+
+
+def get_available_capacity_index(patient_id, now):
+    capacity_tokens = get_patient_capacity_tokens(patient_id)
+    for token in capacity_tokens:
+        release_stale_capacity_token(
+            client, waitlists, token, patient_id, now
+        )
+    capacity_tokens = get_patient_capacity_tokens(patient_id)
+    if len(capacity_tokens) >= MAX_ACTIVE_WAITLISTS:
+        raise WaitlistError(
+            409,
+            f"You have reached the limit of {MAX_ACTIVE_WAITLISTS} active waitlists.",
+        )
+    reserved_indices = {
+        int(token["capacity_token_index"]["N"])
+        for token in capacity_tokens
+    }
+    return next(
+        index
+        for index in range(MAX_ACTIVE_WAITLISTS)
+        if index not in reserved_indices
+    )
 
 
 def is_full(slot):
@@ -388,6 +501,9 @@ def leave_waitlist(patient_id, waitlist_id):
             }
         }
     ]
+    token_delete = capacity_token_delete_action(entry, WAITLIST_TABLE)
+    if token_delete:
+        transaction.append(token_delete)
     try:
         client.transact_write_items(TransactItems=transaction)
     except ClientError as error:

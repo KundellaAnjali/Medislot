@@ -15,12 +15,14 @@ try:
         AppointmentRepositoryError,
     )
     from .refund_service import RefundService, RefundServiceError
+    from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
     from appointment_repository import (
         AppointmentRepository,
         AppointmentRepositoryError,
     )
     from refund_service import RefundService, RefundServiceError
+    from waitlist_capacity import capacity_token_delete_action
 
 
 logger = logging.getLogger()
@@ -418,14 +420,37 @@ def remove_waitlists_for_doctor_cancelled_slot(cancellation):
             waiting_entries.append(entry)
 
     if waiting_entries:
-        with waitlists_table.batch_writer() as batch:
-            for entry in waiting_entries:
-                batch.delete_item(
-                    Key={
-                        "slot_id": int(entry["slot_id"]),
-                        "patient_id": int(entry["patient_id"]),
+        for entry in waiting_entries:
+            transaction = [
+                {
+                    "Delete": {
+                        "TableName": WAITLIST_TABLE_NAME,
+                        "Key": {
+                            "slot_id": {
+                                "N": str(int(entry["slot_id"]))
+                            },
+                            "patient_id": {
+                                "N": str(int(entry["patient_id"]))
+                            },
+                        },
+                        "ConditionExpression": (
+                            "waitlist_id = :waitlist_id "
+                            "AND #status = :waiting"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":waitlist_id": {"S": str(entry["waitlist_id"])},
+                            ":waiting": {"S": "WAITING"},
+                        },
                     }
-                )
+                }
+            ]
+            token_delete = capacity_token_delete_action(
+                entry, WAITLIST_TABLE_NAME
+            )
+            if token_delete:
+                transaction.append(token_delete)
+            ddb_client.transact_write_items(TransactItems=transaction)
 
 
 def publish_waitlist_removal_events(entries, *, detail_type, reason):
@@ -485,60 +510,64 @@ def cancel_active_offer_for_slot(entry, doctor_id, start_time):
     offer_id = (int(digest[:16], 16) & ((1 << 63) - 1)) + 1
     lock_key = f"waitlist-active-offer:{doctor_id}:{start_time}"
     try:
-        ddb_client.transact_write_items(
-            TransactItems=[
-                {
-                    "Update": {
-                        "TableName": WAITLIST_OFFERS_TABLE_NAME,
-                        "Key": {"offer_id": {"N": str(offer_id)}},
-                        "UpdateExpression": "SET #status = :cancelled",
-                        "ConditionExpression": (
-                            "#status = :active AND waitlist_id = :waitlist_id"
-                        ),
-                        "ExpressionAttributeNames": {"#status": "status"},
-                        "ExpressionAttributeValues": {
-                            ":cancelled": {"S": "CANCELLED"},
-                            ":active": {"S": "ACTIVE"},
-                            ":waitlist_id": {"S": waitlist_id},
-                        },
-                    }
-                },
-                {
-                    "Update": {
-                        "TableName": SLOTS_TABLE_NAME,
-                        "Key": {
-                            "doctor_id": {"N": str(doctor_id)},
-                            "slot_start_time": {"S": start_time},
-                        },
-                        "UpdateExpression": (
-                            "SET booked_count = booked_count - :one, "
-                            "version = version + :one"
-                        ),
-                        "ConditionExpression": "booked_count >= :one",
-                        "ExpressionAttributeValues": {":one": {"N": "1"}},
-                    }
-                },
-                {
-                    "Delete": {
-                        "TableName": WAITLIST_TABLE_NAME,
-                        "Key": {
-                            "slot_id": {"N": str(entry["slot_id"])},
-                            "patient_id": {"N": str(entry["patient_id"])},
-                        },
-                        "ConditionExpression": "waitlist_id = :waitlist_id",
-                        "ExpressionAttributeValues": {
-                            ":waitlist_id": {"S": waitlist_id}
-                        },
-                    }
-                },
-                {
-                    "Delete": {
-                        "TableName": IDEMPOTENCY_TABLE_NAME,
-                        "Key": {"idempotency_key": {"S": lock_key}},
-                    }
-                },
-            ]
+        transact_items = [
+            {
+                "Update": {
+                    "TableName": WAITLIST_OFFERS_TABLE_NAME,
+                    "Key": {"offer_id": {"N": str(offer_id)}},
+                    "UpdateExpression": "SET #status = :cancelled",
+                    "ConditionExpression": (
+                        "#status = :active AND waitlist_id = :waitlist_id"
+                    ),
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {
+                        ":cancelled": {"S": "CANCELLED"},
+                        ":active": {"S": "ACTIVE"},
+                        ":waitlist_id": {"S": waitlist_id},
+                    },
+                }
+            },
+            {
+                "Update": {
+                    "TableName": SLOTS_TABLE_NAME,
+                    "Key": {
+                        "doctor_id": {"N": str(doctor_id)},
+                        "slot_start_time": {"S": start_time},
+                    },
+                    "UpdateExpression": (
+                        "SET booked_count = booked_count - :one, "
+                        "version = version + :one"
+                    ),
+                    "ConditionExpression": "booked_count >= :one",
+                    "ExpressionAttributeValues": {":one": {"N": "1"}},
+                }
+            },
+            {
+                "Delete": {
+                    "TableName": WAITLIST_TABLE_NAME,
+                    "Key": {
+                        "slot_id": {"N": str(entry["slot_id"])},
+                        "patient_id": {"N": str(entry["patient_id"])},
+                    },
+                    "ConditionExpression": "waitlist_id = :waitlist_id",
+                    "ExpressionAttributeValues": {
+                        ":waitlist_id": {"S": waitlist_id}
+                    },
+                }
+            },
+            {
+                "Delete": {
+                    "TableName": IDEMPOTENCY_TABLE_NAME,
+                    "Key": {"idempotency_key": {"S": lock_key}},
+                }
+            },
+        ]
+        token_delete = capacity_token_delete_action(
+            entry, WAITLIST_TABLE_NAME
         )
+        if token_delete:
+            transact_items.append(token_delete)
+        ddb_client.transact_write_items(TransactItems=transact_items)
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") != (
             "TransactionCanceledException"
