@@ -128,7 +128,7 @@ Resources:
               "type": "metric",
               "x": 0, "y": 6, "width": 8, "height": 6,
               "properties": {
-                "title": "Lambda invocations and errors",
+                "title": "All Lambda functions: invocations and errors",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
                   [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Invocations\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "invocations", "label": "Invocations"}],
@@ -140,7 +140,7 @@ Resources:
               "type": "metric",
               "x": 8, "y": 6, "width": 8, "height": 6,
               "properties": {
-                "title": "Lambda duration (p50 / p99)",
+                "title": "All Lambda functions: duration (p50 / p99)",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
                 "metrics": [
                   [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=\"${EnvironmentName}-*\"', 'p50', 300)", "id": "duration50", "label": "p50"}],
@@ -152,7 +152,7 @@ Resources:
               "type": "metric",
               "x": 16, "y": 6, "width": 8, "height": 6,
               "properties": {
-                "title": "Lambda throttles",
+                "title": "All Lambda functions: throttles",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
                   [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Throttles\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "throttles", "label": "Throttles"}]
@@ -254,7 +254,7 @@ Resources:
             },
             {
               "type": "metric",
-              "x": 0, "y": 30, "width": 12, "height": 6,
+              "x": 0, "y": 30, "width": 8, "height": 6,
               "properties": {
                 "title": "Authentication outcomes",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
@@ -267,20 +267,28 @@ Resources:
             },
             {
               "type": "metric",
-              "x": 12, "y": 30, "width": 12, "height": 6,
+              "x": 8, "y": 30, "width": 8, "height": 6,
               "properties": {
-                "title": "MediSlot business events",
+                "title": "Appointment booking",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
                   ["medislot", "AppointmentsBooked", {"label": "Appointments booked"}],
                   [".", "BookingConflictRetries", {"label": "Booking conflict retries"}],
-                  [".", "ReschedulesSucceeded", {"label": "Reschedules succeeded"}],
-                  [".", "BookingsRejectedFull", {"label": "Bookings rejected full"}],
-                  [".", "ReschedulesCompensated", {"label": "Reschedules compensated"}],
-                  [".", "WaitlistPromotions", {"label": "Waitlist promotions"}],
-                  [".", "NotificationsDispatched", {"label": "Notifications dispatched"}],
-                  [".", "NotificationsFailedFinal", {"label": "Notifications failed after retries"}],
-                  [".", "OffersExpired", {"label": "Offers expired"}]
+                  [".", "BookingsRejectedFull", {"label": "Bookings rejected as full"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 30, "width": 8, "height": 6,
+              "properties": {
+                "title": "Rescheduling",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["AWS/States", "ExecutionsStarted", "StateMachineArn", "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${EnvironmentName}-appointment-reschedule", {"label": "Executions started"}],
+                  [".", "ExecutionsFailed", ".", ".", {"label": "Executions failed"}],
+                  ["medislot", "ReschedulesSucceeded", {"label": "Reschedules succeeded"}],
+                  [".", "ReschedulesCompensated", {"label": "Reschedules compensated"}]
                 ]
               }
             },
@@ -288,16 +296,29 @@ Resources:
               "type": "metric",
               "x": 0, "y": 36, "width": 8, "height": 6,
               "properties": {
-                "title": "Refund amounts",
+                "title": "Waitlist activity",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
-                  ["medislot", "RefundAmountTotal", {"label": "Refund total"}]
+                  ["medislot", "WaitlistPromotions", {"label": "Waitlist promotions"}],
+                  [".", "OffersExpired", {"label": "Offers expired"}]
                 ]
               }
             },
             {
               "type": "metric",
               "x": 8, "y": 36, "width": 8, "height": 6,
+              "properties": {
+                "title": "Notifications",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["medislot", "NotificationsDispatched", {"label": "Notifications dispatched"}],
+                  [".", "NotificationsFailedFinal", {"label": "Notifications failed after retries"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 36, "width": 8, "height": 6,
               "properties": {
                 "title": "Cancellations by refund tier",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
@@ -308,7 +329,18 @@ Resources:
             },
             {
               "type": "metric",
-              "x": 16, "y": 36, "width": 8, "height": 6,
+              "x": 0, "y": 42, "width": 8, "height": 6,
+              "properties": {
+                "title": "Refund amounts",
+                "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                "metrics": [
+                  ["medislot", "RefundAmountTotal", {"label": "Refund total"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 42, "width": 8, "height": 6,
               "properties": {
                 "title": "Slot utilisation",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Average",

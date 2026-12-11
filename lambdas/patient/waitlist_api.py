@@ -2,7 +2,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -16,6 +16,7 @@ try:
         patient_id_for_user,
         get_connection,
         india_now,
+        MINIMUM_WAITLIST_NOTICE_MINUTES,
         response,
         publish_event,
         slot_key,
@@ -35,6 +36,7 @@ except ImportError:
         patient_id_for_user,
         get_connection,
         india_now,
+        MINIMUM_WAITLIST_NOTICE_MINUTES,
         response,
         publish_event,
         slot_key,
@@ -150,6 +152,12 @@ def join_waitlist(patient_id, body):
         raise WaitlistError(409, "This appointment slot is not active.")
     if not is_full(slot):
         raise WaitlistError(409, "Waitlists are available only for full slots.")
+    if parsed_start <= now + timedelta(minutes=MINIMUM_WAITLIST_NOTICE_MINUTES):
+        raise WaitlistError(
+            409,
+            "This slot is already booked and starts within one hour. "
+            "You cannot join the waitlist.",
+        )
     if patient_has_active_booking(patient_id, doctor_id, slot_id):
         raise WaitlistError(
             409,

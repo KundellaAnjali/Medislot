@@ -22,6 +22,7 @@ cloudwatch = boto3.client("cloudwatch")
 dynamodb = boto3.client("dynamodb")
 parameter_cache = {}
 INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
+MINIMUM_WAITLIST_NOTICE_MINUTES = 60
 
 
 def response(status_code, payload):

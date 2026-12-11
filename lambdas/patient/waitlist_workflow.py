@@ -9,10 +9,28 @@ from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 try:
-    from .milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
+    from .milestone6_common import (
+        MINIMUM_WAITLIST_NOTICE_MINUTES,
+        active_offer_lock_key,
+        get_parameter,
+        india_now,
+        publish_event,
+        publish_metric,
+        slot_key,
+        utc_now,
+    )
     from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
-    from milestone6_common import active_offer_lock_key, get_parameter, india_now, publish_event, publish_metric, slot_key, utc_now
+    from milestone6_common import (
+        MINIMUM_WAITLIST_NOTICE_MINUTES,
+        active_offer_lock_key,
+        get_parameter,
+        india_now,
+        publish_event,
+        publish_metric,
+        slot_key,
+        utc_now,
+    )
     from waitlist_capacity import capacity_token_delete_action
 
 
@@ -20,7 +38,6 @@ logger = logging.getLogger(__name__)
 serializer = TypeSerializer()
 client = boto3.client("dynamodb")
 dynamodb = boto3.resource("dynamodb")
-MINIMUM_WAITLIST_NOTICE_MINUTES = 60
 WAITLIST_TABLE = os.environ["WAITLIST_TABLE_NAME"]
 OFFERS_TABLE = os.environ["WAITLIST_OFFERS_TABLE_NAME"]
 SLOTS_TABLE = os.environ["SLOTS_TABLE_NAME"]
