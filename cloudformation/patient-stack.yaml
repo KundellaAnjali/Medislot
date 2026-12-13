@@ -494,7 +494,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${EnvironmentName}-appointment-reminder-dispatcher"
-      Handler: milestone6_scheduled_jobs.reminder_lambda_handler
+      Handler: appointment_reminder_jobs.reminder_lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
         Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"

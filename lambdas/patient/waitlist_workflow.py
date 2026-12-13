@@ -9,7 +9,7 @@ from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 try:
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         MINIMUM_WAITLIST_NOTICE_MINUTES,
         active_offer_lock_key,
         get_parameter,
@@ -21,7 +21,7 @@ try:
     )
     from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
-    from milestone6_common import (
+    from patient_workflow_common import (
         MINIMUM_WAITLIST_NOTICE_MINUTES,
         active_offer_lock_key,
         get_parameter,

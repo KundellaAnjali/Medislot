@@ -58,7 +58,7 @@ def parse_body(event):
 def get_parameter(parameter_name, *, integer=True):
     if parameter_name not in parameter_cache:
         if not ENVIRONMENT:
-            raise RuntimeError("Milestone 6 environment is not configured.")
+            raise RuntimeError("Patient workflow environment is not configured.")
         result = ssm.get_parameter(
             Name=f"/medislot/{ENVIRONMENT}/{parameter_name}"
         )

@@ -10,7 +10,7 @@ import boto3
 
 try:
     from .appointment_repository import get_connection
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         RescheduleLimitReached,
         get_parameter,
         patient_actor,
@@ -20,7 +20,7 @@ try:
     )
 except ImportError:
     from appointment_repository import get_connection
-    from milestone6_common import (
+    from patient_workflow_common import (
         RescheduleLimitReached,
         get_parameter,
         patient_actor,

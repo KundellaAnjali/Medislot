@@ -10,7 +10,7 @@ from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 try:
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         parse_body,
         patient_actor,
         patient_id_for_user,
@@ -30,7 +30,7 @@ try:
         reserve_existing_capacity,
     )
 except ImportError:
-    from milestone6_common import (
+    from patient_workflow_common import (
         parse_body,
         patient_actor,
         patient_id_for_user,

@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 try:
     from .appointment_repository import get_connection
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         get_parameter,
         india_now,
         publish_event,
@@ -11,7 +11,7 @@ try:
     )
 except ImportError:
     from appointment_repository import get_connection
-    from milestone6_common import (
+    from patient_workflow_common import (
         get_parameter,
         india_now,
         publish_event,

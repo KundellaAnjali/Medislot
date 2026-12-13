@@ -12,7 +12,7 @@ from botocore.exceptions import ClientError
 
 try:
     from .appointment_repository import get_connection
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         active_offer_lock_key,
         get_parameter,
         india_now,
@@ -29,7 +29,7 @@ try:
     from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
     from appointment_repository import get_connection
-    from milestone6_common import (
+    from patient_workflow_common import (
         active_offer_lock_key,
         get_parameter,
         india_now,

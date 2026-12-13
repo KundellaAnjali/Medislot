@@ -63,12 +63,12 @@
     },
     {
       "key": "waitlistSlotStartTime",
-      "value": "2026-12-15T09:00:00+05:30",
+      "value": "",
       "type": "string"
     },
     {
       "key": "newSlotStartTime",
-      "value": "2026-12-15T10:00:00+05:30",
+      "value": "",
       "type": "string"
     },
     {
@@ -113,7 +113,7 @@
     },
     {
       "key": "slotStartTime",
-      "value": "2026-12-15T09:00:00+05:30",
+      "value": "",
       "type": "string"
     },
     {
@@ -129,6 +129,16 @@
     {
       "key": "date",
       "value": "2026-12-15",
+      "type": "string"
+    },
+    {
+      "key": "waitlistCutoffSlotId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "waitlistCutoffSlotStartTime",
+      "value": "",
       "type": "string"
     }
   ],
@@ -329,7 +339,7 @@
     },
     {
       "name": "Patient",
-      "description": "Patient profile, doctor discovery, availability, bookings, rescheduling, waitlists, email notification preferences, and refunds. Log in as a PATIENT before protected requests; use a DOCTOR token for the doctor-only completion and no-show actions.",
+      "description": "Patient profile, doctor discovery, availability, bookings, rescheduling, waitlists, email notification preferences, and refunds. Log in as a PATIENT before running protected requests.",
       "item": [
         {
           "name": "Get my profile",
@@ -363,11 +373,11 @@
           "response": []
         },
         {
-          "name": "Delete my profile",
+          "name": "Clear my profile details",
           "request": {
             "method": "DELETE",
             "url": "{{baseUrl}}/patients/me",
-            "description": "Clears the authenticated patient's profile fields; it does not delete the user account."
+            "description": "DELETE /patients/me clears the authenticated patient's profile fields; it does not delete or deactivate the user account. It can be rejected while linked appointments exist."
           },
           "response": []
         },
@@ -458,16 +468,33 @@
                   "if (pm.response.code === 200) {",
                   "  const data = pm.response.json();",
                   "  const slots = Array.isArray(data.slots) ? data.slots : [];",
-                  "  const bookable = slots.filter(slot => Number(slot.available_seats) > 0);",
-                  "  const fullSlot = slots.find(slot => slot.is_full === true);",
+                  "  const now = Date.now();",
+                  "  const cutoff = now + 60 * 60 * 1000;",
+                  "  const bookable = slots.filter(slot => Number(slot.available_seats) > 0 && new Date(slot.start_time).getTime() > now);",
+                  "  const fullSlots = slots.filter(slot => slot.is_full === true && new Date(slot.start_time).getTime() > now);",
+                  "  const waitlistSlot = fullSlots.find(slot => new Date(slot.start_time).getTime() > cutoff);",
+                  "  const cutoffSlot = fullSlots.find(slot => new Date(slot.start_time).getTime() <= cutoff);",
                   "  if (bookable[0]) {",
                   "    pm.collectionVariables.set('slotId', String(bookable[0].slot_id));",
                   "    pm.collectionVariables.set('slotStartTime', bookable[0].start_time);",
+                  "  } else {",
+                  "    pm.collectionVariables.unset('slotStartTime');",
                   "  }",
                   "  if (bookable[1]) pm.collectionVariables.set('newSlotStartTime', bookable[1].start_time);",
-                  "  if (fullSlot) {",
-                  "    pm.collectionVariables.set('waitlistSlotId', String(fullSlot.slot_id));",
-                  "    pm.collectionVariables.set('waitlistSlotStartTime', fullSlot.start_time);",
+                  "  else pm.collectionVariables.unset('newSlotStartTime');",
+                  "  if (waitlistSlot) {",
+                  "    pm.collectionVariables.set('waitlistSlotId', String(waitlistSlot.slot_id));",
+                  "    pm.collectionVariables.set('waitlistSlotStartTime', waitlistSlot.start_time);",
+                  "  } else {",
+                  "    pm.collectionVariables.unset('waitlistSlotId');",
+                  "    pm.collectionVariables.unset('waitlistSlotStartTime');",
+                  "  }",
+                  "  if (cutoffSlot) {",
+                  "    pm.collectionVariables.set('waitlistCutoffSlotId', String(cutoffSlot.slot_id));",
+                  "    pm.collectionVariables.set('waitlistCutoffSlotStartTime', cutoffSlot.start_time);",
+                  "  } else {",
+                  "    pm.collectionVariables.unset('waitlistCutoffSlotId');",
+                  "    pm.collectionVariables.unset('waitlistCutoffSlotStartTime');",
                   "  }",
                   "}"
                 ]
@@ -477,7 +504,7 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/doctors/{{doctorId}}/availability?start_date={{startDate}}&end_date={{endDate}}",
-            "description": "Requires a PATIENT token. Both date parameters must use YYYY-MM-DD format; end_date must be on or after start_date. Run Get my schedule for a day first to set doctorId and the date range. On success, the test script selects the first bookable slot for booking, a second bookable slot for rescheduling, and a full slot for waitlist testing when available."
+            "description": "Requires a PATIENT token. Dates use YYYY-MM-DD. Run Get my schedule for a day as a doctor first to populate doctorId and the date. This request selects a bookable future slot, a full slot more than 60 minutes away for the normal waitlist test, and?if available?a full slot within 60 minutes for the cutoff test."
           },
           "response": []
         },
@@ -604,24 +631,6 @@
           "response": []
         },
         {
-          "name": "Mark appointment as no-show (doctor)",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/appointments/{{appointmentId}}/no-show",
-            "description": "Requires a DOCTOR token. Only the assigned doctor can mark a confirmed appointment as NO_SHOW, and only after its scheduled start. The action records a 0% refund and 100% deduction."
-          },
-          "response": []
-        },
-        {
-          "name": "Mark appointment as completed (doctor)",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/appointments/{{appointmentId}}/complete",
-            "description": "Requires a DOCTOR token. Only the assigned doctor can complete an appointment after its scheduled time."
-          },
-          "response": []
-        },
-        {
           "name": "List my waitlists",
           "request": {
             "method": "GET",
@@ -664,7 +673,58 @@
               }
             },
             "url": "{{baseUrl}}/waitlists",
-            "description": "Requires a PATIENT token. Join only a future, active, full slot. Copy slot_id and start_time from Get doctor availability for a slot whose is_full is true; slot_start_time must include +05:30. consultation_type_id is optional. When an offer is accepted, the payment simulation uses UPI."
+            "description": "Requires a PATIENT token. Use the full future slot populated by Get doctor availability; it must start more than 60 minutes from now. The API only allows waitlist joins for active, full slots outside the 60-minute minimum-notice window. consultation_type_id is optional."
+          },
+          "response": []
+        },
+        {
+          "name": "Reject waitlist join within 60-minute cutoff",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('waitlistCutoffSlotId') || !pm.collectionVariables.get('waitlistCutoffSlotStartTime')) {",
+                  "  console.log('Skipped: availability did not return a full slot starting within the next 60 minutes.');",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Waitlist join is rejected within 60 minutes', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.message).to.include('starts within one hour');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"doctor_id\": {{doctorId}},\n  \"slot_id\": {{waitlistCutoffSlotId}},\n  \"slot_start_time\": \"{{waitlistCutoffSlotStartTime}}\",\n  \"consultation_type_id\": {{consultationTypeId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/waitlists",
+            "description": "Requires a PATIENT token. Run Get doctor availability first. This request runs only when that response includes a full, active slot starting within the next 60 minutes; it expects HTTP 409 with the minimum-notice message. If no such slot is returned, Postman skips this request."
           },
           "response": []
         },
@@ -738,7 +798,7 @@
     },
     {
       "name": "Doctor",
-      "description": "Doctor self-service profile, consultation types, availability, blackouts, and schedule. Log in as a DOCTOR before requests. Availability/blackout/consultation mutations may require a completed and verified profile.",
+      "description": "Doctor profile, appointments, consultation types, availability, blackouts, and schedule. Run Login as doctor before protected requests. Availability/blackout/consultation mutations may require a completed and verified profile.",
       "item": [
         {
           "name": "Get my profile",
@@ -1056,8 +1116,44 @@
             "description": "Requires a DOCTOR access token. date is required and must be YYYY-MM-DD. On success, the test script copies the schedule doctor ID and date to doctorId, startDate, and endDate for the patient availability request."
           },
           "response": []
+        },
+        {
+          "name": "Mark appointment as no-show",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/appointments/{{appointmentId}}/no-show",
+            "description": "Requires a DOCTOR token. Run Login as doctor before this request. Requires a DOCTOR token. Only the assigned doctor can mark a confirmed appointment as NO_SHOW, and only after its scheduled start. The action records a 0% refund and 100% deduction."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark appointment as completed",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/appointments/{{appointmentId}}/complete",
+            "description": "Requires a DOCTOR token. Run Login as doctor before this request. Requires a DOCTOR token. Only the assigned doctor can complete an appointment after its scheduled time."
+          },
+          "response": []
         }
       ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const parts = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(new Date());",
+          "const values = Object.fromEntries(parts.map(part => [part.type, part.value]));",
+          "const today = `${values.year}-${values.month}-${values.day}`;",
+          "const tomorrow = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + 1)).toISOString().slice(0, 10);",
+          "for (const name of ['date', 'startDate', 'endDate']) {",
+          "  const value = pm.collectionVariables.get(name);",
+          "  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value || '') || value <= today) pm.collectionVariables.set(name, tomorrow);",
+          "}"
+        ]
+      }
     }
   ]
 }

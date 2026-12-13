@@ -1478,6 +1478,33 @@ def cancel_doctor_appointment(appointment_id):
         "The slot and all appointments booked for it have been cancelled.",
         "success",
     )
+    if "appointments_status" in request.form:
+        status_filter = request.form.get("appointments_status", "all")
+        if status_filter not in {
+            "all",
+            "booked",
+            "cancelled",
+            "completed",
+            "no_show",
+        }:
+            status_filter = "all"
+        try:
+            appointments_offset = max(
+                int(request.form.get("appointments_offset", "0")),
+                0,
+            )
+        except ValueError:
+            appointments_offset = 0
+        return redirect(
+            url_for(
+                "doctor_dashboard",
+                view="appointments-view",
+                appointments_offset=appointments_offset,
+                appointments_date=request.form.get("appointments_date", "") or None,
+                appointments_status=status_filter,
+                appointments_search=request.form.get("appointments_search", "") or None,
+            )
+        )
     return redirect_to_doctor_schedule()
 
 @app.post("/doctor/appointments/<int:appointment_id>/no-show")

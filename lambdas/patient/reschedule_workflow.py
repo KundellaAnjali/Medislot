@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 
 try:
     from .appointment_repository import get_connection
-    from .milestone6_common import (
+    from .patient_workflow_common import (
         get_parameter,
         publish_event,
         publish_metric,
@@ -21,7 +21,7 @@ try:
     )
 except ImportError:
     from appointment_repository import get_connection
-    from milestone6_common import (
+    from patient_workflow_common import (
         get_parameter,
         publish_event,
         publish_metric,
