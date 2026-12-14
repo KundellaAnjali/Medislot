@@ -1337,6 +1337,8 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
             ) from error
         if end_day < start_day:
             raise ValueError("end_date must be on or after start_date")
+        if start_day < datetime.now(INDIA_TIMEZONE).date():
+            raise ValueError("start_date must be today or a future date")
         start_ist, _ = india_day_bounds(start_day)
         _, end_ist = india_day_bounds(end_day)
         locked_slots = lock_unbooked_slots_for_blackout(
