@@ -304,7 +304,6 @@ def materialize_handler(event, context):
                 """
                 SELECT doctor_id, start_date, end_date
                 FROM blackout_dates
-                WHERE is_active = TRUE
                 """
             )
             blackout_rows = cursor.fetchall()

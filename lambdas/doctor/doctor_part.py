@@ -1376,7 +1376,7 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
             """
             SELECT blackout_id, start_date, end_date
             FROM blackout_dates
-            WHERE doctor_id = %s AND is_active = TRUE
+            WHERE doctor_id = %s
             ORDER BY start_date
             """,
             (doctor_id,),
@@ -1447,7 +1447,6 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
             FROM blackout_dates
             WHERE blackout_id = %s
             AND doctor_id = %s
-            AND is_active = TRUE
             """,
             (blackout_id, doctor_id),
         )
@@ -1462,8 +1461,7 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
 
         cursor.execute(
             """
-            UPDATE blackout_dates
-            SET is_active = FALSE
+            DELETE FROM blackout_dates
             WHERE blackout_id = %s AND doctor_id = %s
             """,
             (blackout_id, doctor_id),

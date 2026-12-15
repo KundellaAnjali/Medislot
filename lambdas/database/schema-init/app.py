@@ -650,10 +650,9 @@ def lambda_handler(event, context):
             blackout_columns = {
                 column[0] for column in cursor.fetchall()
             }
-            if "is_active" not in blackout_columns:
+            if "is_active" in blackout_columns:
                 cursor.execute(
-                    "ALTER TABLE blackout_dates "
-                    "ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
+                    "ALTER TABLE blackout_dates DROP COLUMN is_active"
                 )
                 executed_statements += 1
 
