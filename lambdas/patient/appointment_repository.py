@@ -1,7 +1,8 @@
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -11,9 +12,21 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
-MAX_ACTIVE_APPOINTMENTS_PER_DOCTOR = 3
 ssm = boto3.client("ssm")
 parameter_cache = {}
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
+
+
+def india_datetime(value):
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+05:30"))
+    return value.replace(tzinfo=INDIA_TIMEZONE)
+
+
+def india_iso(value):
+    parsed = india_datetime(value)
+    precision = "microseconds" if parsed.microsecond else "seconds"
+    return parsed.isoformat(timespec=precision)
 
 
 class AppointmentRepositoryError(Exception):
@@ -70,7 +83,7 @@ class AppointmentRepository:
                     """
                     SELECT 1 FROM appointments
                     WHERE patient_id = %s AND doctor_id = %s AND slot_id = %s
-                      AND (status = 'BOOKED' OR appointment_status = 'CONFIRMED')
+                      AND status = 'BOOKED'
                     LIMIT 1
                     """,
                     (patient_id, doctor_id, slot_id),
@@ -87,25 +100,46 @@ class AppointmentRepository:
                     FROM appointments
                     WHERE patient_id = %s
                       AND doctor_id = %s
-                      AND slot_start_time > UTC_TIMESTAMP(6)
-                      AND (status = 'BOOKED' OR appointment_status = 'CONFIRMED')
+                      AND slot_start_time > %s
+                      AND status = 'BOOKED'
                     """,
-                    (patient_id, doctor_id),
+                    (
+                        patient_id,
+                        doctor_id,
+                        datetime.now(INDIA_TIMEZONE).replace(tzinfo=None),
+                    ),
                 )
                 active_count = int(cursor.fetchone()["active_count"])
-                if active_count >= MAX_ACTIVE_APPOINTMENTS_PER_DOCTOR:
+                max_active_appointments = int(
+                    get_parameter(
+                        f"/medislot/{ENVIRONMENT}/patient-booking/max-active-bookings"
+                    )
+                )
+                if active_count >= max_active_appointments:
                     raise AppointmentRepositoryError(
                         409,
-                        f"You can have up to {MAX_ACTIVE_APPOINTMENTS_PER_DOCTOR} upcoming active appointments with this doctor.",
+                        f"You can have up to {max_active_appointments} upcoming active appointments with this doctor.",
                     )
 
                 cursor.execute(
                     """
-                    SELECT fee
-                    FROM doctor_consulting_types
-                    WHERE doctor_id = %s
-                      AND consultation_type_id = %s
-                      AND is_active = TRUE
+                    SELECT dct.fee,
+                           ct.consultation_name,
+                           ct.duration_minutes,
+                           TRIM(CONCAT_WS(' ', d.first_name, d.last_name))
+                               AS doctor_name,
+                           h.hospital_name,
+                           h.city
+                    FROM doctor_consulting_types dct
+                    JOIN consultation_types ct
+                      ON ct.consultation_type_id = dct.consultation_type_id
+                    JOIN doctors d
+                      ON d.doctor_id = dct.doctor_id
+                    LEFT JOIN hospitals h
+                      ON h.hospital_id = d.hospital_id
+                    WHERE dct.doctor_id = %s
+                      AND dct.consultation_type_id = %s
+                      AND dct.is_active = TRUE
                     FOR UPDATE
                     """,
                     (doctor_id, consultation_type_id),
@@ -119,12 +153,9 @@ class AppointmentRepository:
 
                 reserved_slot = reserve_slot()
                 appointment_start = datetime.fromisoformat(
-                    slot_start_time.replace("Z", "+00:00")
+                    slot_start_time.replace("Z", "+05:30")
                 ).replace(tzinfo=None)
                 transaction_id = f"PAY-{uuid.uuid4().hex.upper()}"
-                appointment_status = (
-                    "CONFIRMED" if payment_outcome == "SUCCESS" else "CANCELLED"
-                )
                 booking_status = (
                     "BOOKED" if payment_outcome == "SUCCESS" else "CANCELLED"
                 )
@@ -133,16 +164,15 @@ class AppointmentRepository:
                     """
                     INSERT INTO appointments
                         (patient_id, doctor_id, slot_id, consultation_type_id,
-                         appointment_status, appointment_datetime,
-                         slot_start_time, status, cancelled_by, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP(6))
+                         appointment_datetime, slot_start_time, status,
+                         cancelled_by, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP(6))
                     """,
                     (
                         patient_id,
                         doctor_id,
                         slot_id,
                         consultation_type_id,
-                        appointment_status,
                         appointment_start,
                         appointment_start,
                         booking_status,
@@ -181,6 +211,12 @@ class AppointmentRepository:
                         "first_name": patient["first_name"],
                     },
                     "slot_start_time": slot_start_time,
+                    "doctor_name": consultation["doctor_name"],
+                    "consultation_type": consultation["consultation_name"],
+                    "duration_minutes": int(consultation["duration_minutes"]),
+                    "fee": str(consultation["fee"]),
+                    "hospital": consultation["hospital_name"],
+                    "city": consultation["city"],
                     "message": (
                         "Test payment failed; the slot reservation was released."
                         if payment_outcome == "FAILED"
@@ -189,7 +225,6 @@ class AppointmentRepository:
                     "status": (
                         "BOOKED" if payment_outcome == "SUCCESS" else "PAYMENT_FAILED"
                     ),
-                    "appointment_status": appointment_status,
                     "payment_method": payment_method,
                     "payment_status": payment_outcome,
                     "transaction_id": transaction_id,
@@ -238,8 +273,7 @@ class AppointmentRepository:
                     SELECT appointment_id, patient_id, doctor_id, slot_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS slot_start_time,
-                           COALESCE(status, 'BOOKED') AS status,
-                           appointment_status
+                           COALESCE(status, 'BOOKED') AS status
                     FROM appointments
                     WHERE appointment_id = %s
                     FOR UPDATE
@@ -269,7 +303,7 @@ class AppointmentRepository:
                     appointment_time = selected["slot_start_time"]
                     if appointment_time is not None and appointment_time.tzinfo is None:
                         appointment_time = appointment_time.replace(
-                            tzinfo=timezone.utc
+                            tzinfo=INDIA_TIMEZONE
                         )
                     if appointment_time is not None and appointment_time <= now:
                         raise AppointmentRepositoryError(
@@ -299,6 +333,20 @@ class AppointmentRepository:
                         raise AppointmentRepositoryError(
                             404, "Appointment was not found."
                         )
+                    appointment_time = selected["slot_start_time"]
+                    if (
+                        selected["status"] != "CANCELLED"
+                        and appointment_time is not None
+                    ):
+                        if appointment_time.tzinfo is None:
+                            appointment_time = appointment_time.replace(
+                                tzinfo=INDIA_TIMEZONE
+                            )
+                        if appointment_time <= now:
+                            raise AppointmentRepositoryError(
+                                409,
+                                "Appointments cannot be cancelled after they have started.",
+                            )
                     cursor.execute(
                         "SELECT doctor_id FROM doctors WHERE doctor_id = %s FOR UPDATE",
                         (selected["doctor_id"],),
@@ -309,7 +357,6 @@ class AppointmentRepository:
                         )
                     if single_appointment and (
                         selected["status"] != "BOOKED"
-                        or selected["appointment_status"] != "CONFIRMED"
                     ):
                         raise AppointmentRepositoryError(
                             409, "Only a booked appointment can be cancelled individually."
@@ -332,8 +379,7 @@ class AppointmentRepository:
                             WHERE doctor_id = %s
                               AND slot_id = %s
                               AND COALESCE(slot_start_time, appointment_datetime) = %s
-                              AND (status = 'BOOKED'
-                                   OR appointment_status = 'CONFIRMED')
+                              AND status = 'BOOKED'
                             ORDER BY appointment_id
                             FOR UPDATE
                             """,
@@ -413,17 +459,17 @@ class AppointmentRepository:
                         appointment_time = appointment["slot_start_time"]
                         if appointment_time.tzinfo is None:
                             appointment_time = appointment_time.replace(
-                                tzinfo=timezone.utc
+                                tzinfo=INDIA_TIMEZONE
                             )
                         slot_start_time = appointment_time.astimezone(
-                            timezone.utc
+                            INDIA_TIMEZONE
                         ).isoformat(
                             timespec=(
                                 "microseconds"
                                 if appointment_time.microsecond
                                 else "seconds"
                             )
-                        ).replace("+00:00", "Z")
+                        )
                         percentage = existing_refund["refund_percentage"]
                         tier = (
                             "FULL"
@@ -487,7 +533,7 @@ class AppointmentRepository:
                     cursor.execute(
                         """
                         UPDATE appointments
-                        SET status = 'CANCELLED', appointment_status = 'CANCELLED',
+                        SET status = 'CANCELLED',
                             cancelled_by = %s
                         WHERE appointment_id = %s AND status = 'BOOKED'
                         """,
@@ -542,17 +588,17 @@ class AppointmentRepository:
                             """,
                             (appointment["appointment_id"],),
                         )
-                    slot_start_utc = appointment_time.replace(
-                        tzinfo=timezone.utc
+                    slot_start_ist = appointment_time.replace(
+                        tzinfo=INDIA_TIMEZONE
                     )
                     time_precision = (
                         "microseconds"
-                        if slot_start_utc.microsecond
+                        if slot_start_ist.microsecond
                         else "seconds"
                     )
-                    slot_start_time = slot_start_utc.isoformat(
+                    slot_start_time = slot_start_ist.isoformat(
                         timespec=time_precision
-                    ).replace("+00:00", "Z")
+                    )
                     cancellation_event = {
                         "appointment_id": str(appointment["appointment_id"]),
                         "patient_id": str(appointment["patient_id"]),
@@ -612,11 +658,10 @@ class AppointmentRepository:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT appointment_id, patient_id, doctor_id,
+                    SELECT appointment_id, patient_id, doctor_id, slot_id,
                            COALESCE(slot_start_time, appointment_datetime)
                                AS appointment_datetime,
-                           COALESCE(status, 'BOOKED') AS status,
-                           appointment_status
+                           COALESCE(status, 'BOOKED') AS status
                     FROM appointments
                     WHERE appointment_id = %s
                     FOR UPDATE
@@ -642,9 +687,7 @@ class AppointmentRepository:
                     raise AppointmentRepositoryError(
                         404, "Appointment was not found."
                     )
-                if appointment["status"] != "BOOKED" or (
-                    appointment["appointment_status"] != "CONFIRMED"
-                ):
+                if appointment["status"] != "BOOKED":
                     raise AppointmentRepositoryError(
                         409, "Only a booked appointment can be marked as a no-show."
                     )
@@ -652,7 +695,7 @@ class AppointmentRepository:
                 appointment_datetime = appointment["appointment_datetime"]
                 if appointment_datetime.tzinfo is None:
                     appointment_datetime = appointment_datetime.replace(
-                        tzinfo=timezone.utc
+                        tzinfo=INDIA_TIMEZONE
                     )
                 if appointment_datetime > now:
                     raise AppointmentRepositoryError(
@@ -682,10 +725,9 @@ class AppointmentRepository:
                 cursor.execute(
                     """
                     UPDATE appointments
-                    SET status = 'NO_SHOW', appointment_status = 'NO_SHOW'
+                    SET status = 'NO_SHOW'
                     WHERE appointment_id = %s
                       AND status = 'BOOKED'
-                      AND appointment_status = 'CONFIRMED'
                     """,
                     (appointment_id,),
                 )
@@ -717,11 +759,90 @@ class AppointmentRepository:
             connection.commit()
             return {
                 "appointment_id": appointment_id,
+                "patient_id": int(appointment["patient_id"]),
+                "doctor_id": int(appointment["doctor_id"]),
+                "slot_id": int(appointment["slot_id"]),
+                "slot_start_time": appointment_datetime.isoformat(),
                 "status": "NO_SHOW",
                 "refund_amount": refund["refund_amount"],
                 "deduction_amount": refund["deduction_amount"],
                 "refund_percentage": refund["refund_percentage"],
                 "refund_reason": refund["refund_reason"],
+            }
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def mark_completed(self, user_id, appointment_id, now):
+        connection = self.connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT a.appointment_id, a.patient_id, a.doctor_id,
+                           a.slot_id, a.status,
+                           COALESCE(a.slot_start_time, a.appointment_datetime)
+                               AS appointment_datetime,
+                           ct.duration_minutes
+                    FROM appointments a
+                    JOIN consultation_types ct
+                      ON ct.consultation_type_id = a.consultation_type_id
+                    WHERE a.appointment_id = %s
+                    FOR UPDATE
+                    """,
+                    (appointment_id,),
+                )
+                appointment = cursor.fetchone()
+                if not appointment:
+                    raise AppointmentRepositoryError(
+                        404, "Appointment was not found."
+                    )
+                cursor.execute(
+                    "SELECT doctor_id FROM doctors WHERE user_id = %s",
+                    (user_id,),
+                )
+                doctor = cursor.fetchone()
+                if not doctor:
+                    raise AppointmentRepositoryError(
+                        404, "Doctor profile was not found."
+                    )
+                if int(doctor["doctor_id"]) != int(appointment["doctor_id"]):
+                    raise AppointmentRepositoryError(404, "Appointment was not found.")
+                if appointment["status"] != "BOOKED":
+                    raise AppointmentRepositoryError(
+                        409, "Only a booked appointment can be marked completed."
+                    )
+                appointment_start = appointment["appointment_datetime"]
+                if appointment_start.tzinfo is None:
+                    appointment_start = appointment_start.replace(tzinfo=INDIA_TIMEZONE)
+                if appointment_start + timedelta(
+                    minutes=int(appointment["duration_minutes"])
+                ) > now:
+                    raise AppointmentRepositoryError(
+                        409, "An appointment cannot be completed before its slot ends."
+                    )
+                cursor.execute(
+                    """
+                    UPDATE appointments
+                    SET status = 'COMPLETED'
+                    WHERE appointment_id = %s AND status = 'BOOKED'
+                    """,
+                    (appointment_id,),
+                )
+                if cursor.rowcount != 1:
+                    raise AppointmentRepositoryError(
+                        409, "Appointment changed while completion was processing."
+                    )
+            connection.commit()
+            return {
+                "appointment_id": appointment_id,
+                "patient_id": int(appointment["patient_id"]),
+                "doctor_id": int(appointment["doctor_id"]),
+                "slot_id": int(appointment["slot_id"]),
+                "slot_start_time": appointment_start.isoformat(),
+                "status": "COMPLETED",
             }
         except Exception:
             connection.rollback()
@@ -763,15 +884,14 @@ class AppointmentRepository:
                     UPDATE appointments AS a
                     JOIN consultation_types AS ct
                       ON ct.consultation_type_id = a.consultation_type_id
-                    SET a.status = 'COMPLETED',
-                        a.appointment_status = 'COMPLETED'
+                    SET a.status = 'COMPLETED'
                     WHERE a.status = 'BOOKED'
-                      AND a.appointment_status = 'CONFIRMED'
                       AND DATE_ADD(
                           COALESCE(a.slot_start_time, a.appointment_datetime),
                           INTERVAL ct.duration_minutes MINUTE
-                      ) <= UTC_TIMESTAMP(6)
-                    """
+                      ) <= %s
+                    """,
+                    (datetime.now(INDIA_TIMEZONE).replace(tzinfo=None),),
                 )
                 completed_count = cursor.rowcount
             connection.commit()
@@ -839,7 +959,6 @@ class AppointmentRepository:
         appointment_status=None,
         search=None,
     ):
-        self.complete_elapsed_appointments()
         connection = self.connection_factory()
         try:
             with connection.cursor() as cursor:
@@ -853,32 +972,20 @@ class AppointmentRepository:
                     filter_params.append(appointment_date)
                 if appointment_status == "booked":
                     filters.append(
-                        "COALESCE(a.status, 'BOOKED') = 'BOOKED' "
-                        "AND a.appointment_status = 'CONFIRMED'"
+                        "COALESCE(a.status, 'BOOKED') = 'BOOKED'"
                     )
                 elif appointment_status == "cancelled":
                     filters.append(
-                        "(a.status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.appointment_status IN ('CANCELLED', 'CANCELED'))"
+                        "a.status IN ('CANCELLED', 'CANCELED')"
                     )
                 elif appointment_status == "completed":
-                    filters.append(
-                        "(a.status = 'COMPLETED' "
-                        "OR a.appointment_status = 'COMPLETED')"
-                    )
+                    filters.append("a.status = 'COMPLETED'")
                 elif appointment_status == "no_show":
-                    filters.append(
-                        "(a.status = 'NO_SHOW' "
-                        "OR a.appointment_status = 'NO_SHOW')"
-                    )
+                    filters.append("a.status = 'NO_SHOW'")
                 elif appointment_status == "all":
                     filters.append(
-                        "(COALESCE(a.status, 'BOOKED') = 'BOOKED' "
-                        "AND a.appointment_status = 'CONFIRMED') "
-                        "OR a.status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.appointment_status IN ('CANCELLED', 'CANCELED') "
-                        "OR a.status IN ('COMPLETED', 'NO_SHOW') "
-                        "OR a.appointment_status IN ('COMPLETED', 'NO_SHOW')"
+                        "COALESCE(a.status, 'BOOKED') IN "
+                        "('BOOKED', 'CANCELLED', 'CANCELED', 'COMPLETED', 'NO_SHOW')"
                     )
                 if search:
                     filters.append(
@@ -898,7 +1005,7 @@ class AppointmentRepository:
                            COALESCE(a.slot_start_time, a.appointment_datetime)
                                AS slot_start_time,
                            COALESCE(a.status, 'BOOKED') AS status,
-                           a.appointment_status, a.cancelled_by, a.created_at,
+                           a.cancelled_by, a.created_at,
                            ct.consultation_name AS consultation_type,
                            p.status AS payment_status,
                            p.payment_method,
@@ -951,20 +1058,17 @@ class AppointmentRepository:
                 rows = cursor.fetchall()
                 has_more = len(rows) > limit
                 items = rows[:limit]
-                now = datetime.now(timezone.utc)
+                now = datetime.now(INDIA_TIMEZONE)
                 for item in items:
                     slot_start = item.get("slot_start_time")
-                    if isinstance(slot_start, str):
-                        try:
-                            slot_start = datetime.fromisoformat(
-                                slot_start.replace("Z", "+00:00")
-                            )
-                        except ValueError:
-                            slot_start = None
+                    try:
+                        if slot_start is not None:
+                            slot_start = india_datetime(slot_start)
+                    except (TypeError, ValueError):
+                        slot_start = None
                     if slot_start is not None:
-                        if slot_start.tzinfo is None:
-                            slot_start = slot_start.replace(tzinfo=timezone.utc)
                         item["is_past"] = slot_start <= now
+                        item["slot_start_time"] = india_iso(slot_start)
                         duration_minutes = item.get("duration_minutes")
                         item["is_ended"] = (
                             slot_start + timedelta(minutes=duration_minutes) <= now
@@ -996,7 +1100,7 @@ class AppointmentRepository:
                            COALESCE(a.slot_start_time, a.appointment_datetime)
                                AS slot_start_time,
                            COALESCE(a.status, 'BOOKED') AS status,
-                           a.appointment_status, a.cancelled_by, a.created_at,
+                           a.cancelled_by, a.created_at,
                            ct.consultation_name AS consultation_type,
                            p.status AS payment_status,
                            p.payment_method,
@@ -1024,7 +1128,12 @@ class AppointmentRepository:
                     """,
                     (*params, appointment_id),
                 )
-                return cursor.fetchone()
+                appointment = cursor.fetchone()
+                if appointment and appointment.get("slot_start_time") is not None:
+                    appointment["slot_start_time"] = india_iso(
+                        appointment["slot_start_time"]
+                    )
+                return appointment
         finally:
             connection.close()
 

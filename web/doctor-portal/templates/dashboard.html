@@ -45,7 +45,6 @@
       <section class="dashboard-view" id="dashboard-view" data-view>
         <section class="doctor-welcome">
           <div class="doctor-welcome-copy">
-            <p class="eyebrow">Your practice at a glance</p>
             <h1>Good day, Dr. {{ profile.first_name or 'Doctor' }}</h1>
             <p>Manage your appointments, availability and patient care from one workspace.</p>
           </div>
@@ -75,7 +74,7 @@
           {% if next_schedule_slots %}
             <div class="schedule-list">
               {% for slot in next_schedule_slots[:4] %}
-                <article class="schedule-row"><time class="slot-time">{{ slot.start_time[11:16] }}</time><div class="slot-main"><strong>{{ slot.consultation_name or 'Consultation' }}</strong><span>{{ slot.appointments|length }} of {{ slot.capacity }} seats booked</span></div><div class="slot-patients">{% for appointment in slot.appointments %}<span>{{ appointment.first_name|title }} {{ appointment.last_name|title }}</span>{% else %}<span class="muted">No patients booked</span>{% endfor %}</div><span class="slot-state">{{ 'Blocked' if slot.status == 0 else ('Booked' if slot.appointments else 'Available') }}</span></article>
+                <article class="schedule-row"><time class="slot-time" data-india-time datetime="{{ slot.start_time }}">{{ slot.start_time[11:16] }}</time><div class="slot-main"><strong>{{ slot.consultation_name or 'Consultation' }}</strong><span>{{ slot.appointments|length }} of {{ slot.capacity }} seats booked</span></div><div class="slot-patients">{% for appointment in slot.appointments %}<span>{{ appointment.first_name|title }} {{ appointment.last_name|title }}</span>{% else %}<span class="muted">No patients booked</span>{% endfor %}</div><span class="slot-state">{{ 'Blocked' if slot.status == 0 else ('Booked' if slot.appointments else 'Available') }}</span></article>
               {% endfor %}
             </div>
           {% else %}<div class="empty-state compact-empty"><span class="empty-symbol">&#9711;</span><p>No upcoming slots on this date</p></div>{% endif %}
@@ -91,7 +90,8 @@
       </section>
 
       <section class="dashboard-view" id="availability-view" data-view hidden>
-        <div class="view-heading"><div><p class="eyebrow">Recurring weekly</p><h1>Availability</h1><p class="view-subtitle">Set the consultation hours that generate bookable slots.</p></div>{% if profile.is_verified %}<button class="button primary" type="button" id="add-pattern">+ Add availability</button>{% endif %}</div>
+        <div class="view-heading"><div><p class="eyebrow">Recurring weekly</p><h1>Availability</h1></div>{% if profile.is_verified %}<button class="button primary" type="button" id="add-pattern">+ Add availability</button>{% endif %}</div>
+        <p class="notice error availability-toast" id="availability-toast" role="alert" aria-live="assertive" hidden></p>
         <section class="dashboard-panel">
           <form method="post" action="{{ url_for('save_availability') }}" id="availability-form">
             <fieldset class="configuration-controls" {{ 'disabled' if not profile.is_verified else '' }}>
@@ -116,27 +116,28 @@
 
       <section class="dashboard-view" id="blackout-view" data-view hidden>
         <div class="view-heading blackout-page-heading">
-          <div><p class="eyebrow">Availability controls</p><h1>Blackout days</h1><p class="view-subtitle">Protect time away from your practice by blocking periods from new bookings.</p></div>
+          <div><h1>Blackout days</h1></div>
           <span class="blackout-summary-chip"><strong>{{ blackouts|length }}</strong> {{ 'window' if blackouts|length == 1 else 'windows' }} configured</span>
         </div>
         <section class="dashboard-panel blackout-create-panel">
           <div class="panel-heading">
-            <div><p class="eyebrow">Plan time away</p><h2>Create a blackout window</h2><p class="panel-description">Choose when the block begins and ends. Appointments cannot be booked during this period.</p></div>
+            <div><h2>Create a blackout window</h2></div>
           </div>
           {% if profile.is_verified %}
-            <form class="blackout-form" method="post" action="{{ url_for('add_blackout') }}" id="blackout-form">
-              <label for="blackout-start">Starts<input id="blackout-start" name="start_datetime" type="datetime-local" min="{{ schedule.date }}T00:00" required></label>
-              <label for="blackout-end">Ends<input id="blackout-end" name="end_datetime" type="datetime-local" min="{{ schedule.date }}T00:00" required></label>
+            <form class="blackout-form" method="post" action="{{ url_for('add_blackout') }}" id="blackout-form" data-preview-url="{{ url_for('preview_blackout_appointments') }}">
+              <input type="hidden" name="confirm_booked_cancellations" id="blackout-confirmed" value="false">
+              <label for="blackout-start">Start date<input id="blackout-start" name="start_date" type="date" min="{{ schedule.date }}" required></label>
+              <label for="blackout-end">End date<input id="blackout-end" name="end_date" type="date" min="{{ schedule.date }}" required></label>
               <button class="button primary" type="submit"><span aria-hidden="true">+</span> Add blackout</button>
             </form>
-            <p class="form-hint" id="blackout-form-hint" aria-live="polite">The end time must be after the start time.</p>
+            <p class="form-hint" id="blackout-form-hint" aria-live="polite">The end date includes the full selected day.</p>
           {% else %}
             <p class="notice verification-notice">Complete your doctor profile verification to manage blackout windows.</p>
           {% endif %}
         </section>
         <section class="dashboard-panel blackout-list-panel">
           <div class="panel-heading">
-            <div><p class="eyebrow">Your calendar</p><h2>Scheduled time away</h2><p class="panel-description">Review or remove existing blackout windows.</p></div>
+            <div><h2>Scheduled time away</h2></div>
             {% if blackouts %}<span class="count-label">{{ blackouts|length }} total</span>{% endif %}
           </div>
           {% if blackouts %}
@@ -159,7 +160,7 @@
         </section>
       </section>
 
-      <section class="dashboard-view" id="schedule-view" data-view data-timezone="UTC" hidden>
+      <section class="dashboard-view" id="schedule-view" data-view data-timezone="Asia/Kolkata" hidden>
         <div class="view-heading schedule-view-heading">
           <div><p class="eyebrow">Appointments</p><h1>Schedule</h1><p class="view-subtitle">Schedule for {{ schedule_display_date }}.</p></div>
           <form class="date-picker schedule-controls" method="get" action="{{ url_for('doctor_dashboard') }}">
@@ -183,18 +184,18 @@
                 {% set slot_filter = 'blocked' if slot.status == 0 else ('booked' if slot.appointments else 'open') %}
                 {% set booked_count = slot.booked_count|int %}
                 {% set available_count = [slot.capacity|int - booked_count, 0]|max %}
-                <article class="schedule-row schedule-card" data-slot-status="{{ slot_filter }}" data-slot-time="{{ slot.start_time }}" data-consultation="{{ slot.consultation_name or 'Consultation' }}" data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else '' }}" data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else '' }}" data-capacity="{{ booked_count }} of {{ slot.capacity }} booked; {{ available_count }} available">
-                  {% if slot_filter == 'booked' %}
-                    <label class="slot-select-label"><input class="slot-select" type="checkbox" value="{{ slot.appointments[0].appointment_id }}" aria-label="Select slot at {{ slot.start_time[11:16] }}"></label>
+                <article class="schedule-row schedule-card" data-slot-status="{{ slot_filter }}" data-slot-time="{{ slot.start_time }}" data-slot-start="{{ slot.start_time }}" data-consultation="{{ slot.consultation_name or 'Consultation' }}" data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else '' }}" data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else '' }}" data-capacity="{{ booked_count }} of {{ slot.capacity }} booked; {{ available_count }} available">
+                  {% if slot_filter == 'booked' and slot.can_cancel %}
+                    <label class="slot-select-label"><input class="slot-select" type="checkbox" value="{{ slot.appointments[0].appointment_id }}" aria-label="Select slot at {{ slot.start_time|display_datetime }} IST"></label>
                   {% else %}
                     <span class="slot-select-spacer" aria-hidden="true"></span>
                   {% endif %}
-                  <div class="schedule-card-time"><span class="schedule-field-label">Slot time</span><time datetime="{{ slot.start_time }}">{{ slot.start_time[11:16] }}</time><span class="schedule-date">{{ schedule_display_date }}</span></div>
+                  <div class="schedule-card-time"><span class="schedule-field-label">Slot time</span><time data-india-time datetime="{{ slot.start_time }}">{{ slot.start_time[11:16] }}</time><span class="schedule-date">{{ schedule_display_date }}</span></div>
                   <div class="schedule-card-type"><span class="schedule-field-label">Consultation type</span><strong>{{ slot.consultation_name or 'Consultation' }}</strong><span class="schedule-type-meta">{% if slot.consultation_fee is not none %}Fee {{ '%.2f'|format(slot.consultation_fee|float) }}{% else %}Fee unavailable{% endif %} · {% if slot.duration_minutes is not none %}{{ slot.duration_minutes }} min{% else %}Duration unavailable{% endif %}</span></div>
                   <div class="schedule-card-patients"><span class="schedule-field-label">Patient name</span>
                     {% for appointment in slot.appointments %}
-                      {% set appointment_status = appointment.appointment_status|default('CONFIRMED')|upper %}
-                      {% set badge_class = 'status-booked' if appointment_status == 'CONFIRMED' else ('status-pending' if appointment_status == 'PENDING' else ('status-cancelled' if appointment_status == 'CANCELLED' else ('status-no-show' if appointment_status == 'NO_SHOW' else 'status-completed'))) %}
+                      {% set appointment_status = appointment.status|default('BOOKED')|upper %}
+                      {% set badge_class = 'status-booked' if appointment_status == 'BOOKED' else ('status-pending' if appointment_status == 'PENDING' else ('status-cancelled' if appointment_status == 'CANCELLED' else ('status-no-show' if appointment_status == 'NO_SHOW' else 'status-completed'))) %}
                       <div class="schedule-patient">
                         <button class="patient-name-link" type="button"
                           data-open-appointment-details
@@ -207,9 +208,9 @@
                           data-consultation="{{ slot.consultation_name or 'Consultation' }}"
                           data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else 'Not available' }}"
                           data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else 'Not available' }}"
-                          data-appointment-status="{{ 'Booked' if appointment_status == 'CONFIRMED' else appointment_status|replace('_', ' ')|title }}">{{ appointment.first_name|title }} {{ appointment.last_name|title }}</button>
+                          data-appointment-status="{{ 'Booked' if appointment_status == 'BOOKED' else appointment_status|replace('_', ' ')|title }}">{{ appointment.first_name|title }} {{ appointment.last_name|title }}</button>
                         <span class="schedule-id">Patient ID {{ appointment.patient_id }} | Booking #{{ appointment.appointment_id }}</span>
-                        <span class="status-badge {{ badge_class }}">{{ 'Booked' if appointment_status == 'CONFIRMED' else appointment_status|replace('_', ' ')|title }}</span>
+                        <span class="status-badge {{ badge_class }}">{{ 'Booked' if appointment_status == 'BOOKED' else appointment_status|replace('_', ' ')|title }}</span>
                       </div>
                     {% else %}
                       <span class="muted">No patient assigned</span>
@@ -230,11 +231,13 @@
                         data-consultation-fee="{{ slot.consultation_fee if slot.consultation_fee is not none else 'Not available' }}"
                         data-consultation-duration="{{ slot.duration_minutes if slot.duration_minutes is not none else 'Not available' }}"
                         data-appointment-status="Booked">Manage Booking</button>
-                      <form class="slot-cancel-form" method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=slot.appointments[0].appointment_id) }}" data-appointment-cancel>
-                        <input type="hidden" name="schedule_date" value="{{ schedule.date }}">
-                        <input type="hidden" name="status_filter" value="{{ schedule_filter }}">
-                        <button class="button danger-button" type="button" data-confirm-slot>Cancel Slot</button>
-                      </form>
+                      {% if slot.can_cancel %}
+                        <form class="slot-cancel-form" method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=slot.appointments[0].appointment_id) }}" data-appointment-cancel data-slot-cancel>
+                          <input type="hidden" name="schedule_date" value="{{ schedule.date }}">
+                          <input type="hidden" name="status_filter" value="{{ schedule_filter }}">
+                          <button class="button danger-button" type="button" data-confirm-slot>Cancel Slot</button>
+                        </form>
+                      {% endif %}
                     {% else %}
                       <span class="status-badge {{ 'status-blocked' if slot_filter == 'blocked' else 'status-available' }}">{{ 'Blocked' if slot_filter == 'blocked' else 'Available' }}</span>
                     {% endif %}
@@ -299,7 +302,7 @@
       </section>
 
       <section class="dashboard-view" id="appointments-view" data-view hidden>
-        <div class="view-heading"><div><p class="eyebrow">Booking history</p><h1>Appointments</h1><p class="view-subtitle">Review booked and cancelled appointments.</p></div></div>
+        <div class="view-heading"><div><p class="eyebrow">Booking history</p><h1>Appointments</h1></div></div>
         <section class="dashboard-panel patient-appointments">
           <div class="panel-heading"><div><p class="eyebrow">Patient bookings</p><h2>All appointments</h2></div></div>
             <form class="patient-appointment-toolbar" id="doctor-appointment-filter-form" method="get" action="{{ url_for('doctor_dashboard') }}">
@@ -323,22 +326,21 @@
                   <option value="no_show" {{ 'selected' if appointments_status == 'no_show' else '' }}>No Show</option>
                 </select>
               </label>
-              <button class="button secondary" type="button" id="clear-doctor-appointment-filters">Clear filters</button>
+              <button class="button secondary" type="button" id="clear-doctor-appointment-filters">Clear search</button>
             </form>
             <p class="schedule-filter-count" id="doctor-appointment-count" aria-live="polite"></p>
             <div class="patient-appointment-list">
               {% for appointment in appointments %}
                 {% set appointment_status = appointment.status|default('BOOKED')|upper %}
-                {% set booking_status = appointment.appointment_status|default('')|upper %}
-                {% set is_cancelled = appointment_status in ['CANCELLED', 'CANCELED'] or booking_status in ['CANCELLED', 'CANCELED'] %}
-                {% set is_completed = appointment_status == 'COMPLETED' or booking_status == 'COMPLETED' %}
-                {% set is_no_show = appointment_status == 'NO_SHOW' or booking_status == 'NO_SHOW' %}
-                {% set is_booked = not is_cancelled and not is_completed and not is_no_show and appointment_status == 'BOOKED' and booking_status == 'CONFIRMED' %}
-                {% set status_label = 'Cancelled' if is_cancelled else 'Completed' if is_completed else 'No Show' if is_no_show else 'Booked' %}
+                {% set is_cancelled = appointment_status in ['CANCELLED', 'CANCELED'] %}
+                {% set is_completed = appointment_status == 'COMPLETED' %}
+                {% set is_no_show = appointment_status == 'NO_SHOW' %}
+                {% set is_booked = appointment_status == 'BOOKED' %}
+                {% set status_label = ('Cancelled by doctor' if appointment.cancelled_by == 'DOCTOR' else 'Cancelled by patient' if appointment.cancelled_by == 'PATIENT' else 'Cancelled') if is_cancelled else 'Completed' if is_completed else 'No Show' if is_no_show else 'Booked' %}
                 {% set status_filter_value = 'cancelled' if is_cancelled else 'completed' if is_completed else 'no_show' if is_no_show else 'booked' %}
                 {% set status_class = 'status-cancelled' if is_cancelled else 'status-completed' if is_completed else 'status-no-show' if is_no_show else 'status-booked' %}
                 {% if is_booked or is_cancelled or is_completed or is_no_show %}
-                  <article class="patient-appointment-card doctor-appointment-card" data-doctor-appointment-status="{{ status_filter_value }}" data-doctor-appointment-search="{{ appointment.patient_first_name or '' }} {{ appointment.patient_last_name or '' }} #{{ appointment.appointment_id }}" data-appointment-date="{{ appointment.slot_start_time|string|truncate(10, True, '') }}">
+                  <article class="patient-appointment-card doctor-appointment-card" data-doctor-appointment-status="{{ status_filter_value }}" data-doctor-appointment-search="{{ appointment.patient_first_name or '' }} {{ appointment.patient_last_name or '' }} #{{ appointment.appointment_id }}" data-appointment-date="{{ appointment.slot_start_time|display_india_date }}">
                     <div class="doctor-appointment-card-main">
                       <div class="doctor-appointment-card-heading">
                         <div><span class="schedule-field-label">Booking reference</span><h3>#{{ appointment.appointment_id }}</h3></div>
@@ -359,7 +361,7 @@
                         </div>
                         <div class="doctor-appointment-field">
                           <span class="schedule-field-label">Date &amp; time</span>
-                          <time class="patient-appointment-time" datetime="{{ appointment.slot_start_time }}">{{ appointment.slot_start_time }}</time>
+                          <time class="patient-appointment-time" datetime="{{ appointment.slot_start_time }}" data-india-datetime="{{ appointment.slot_start_time }}">{{ appointment.slot_start_time }}</time>
                         </div>
                         <div class="doctor-appointment-field">
                           <span class="schedule-field-label">Consultation type</span>
@@ -382,21 +384,33 @@
                         data-refund-amount="{{ appointment.refund_amount if appointment.refund_amount is not none else '' }}"
                         data-transaction-id="{{ appointment.transaction_id or '' }}">View Payment Details</button>
                       {% if is_booked %}
-                        <form method="post" action="{{ url_for('mark_doctor_appointment_no_show', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-no-show-form" data-doctor-appointment-no-show-form>
-                          <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
-                          <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
-                          <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
-                          <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
-                          <button class="button secondary" type="button" data-open-doctor-no-show>Mark No Show</button>
-                        </form>
-                        <form method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-cancel-form" data-doctor-appointment-cancel-form>
-                          <input type="hidden" name="cancel_scope" value="single_appointment">
-                          <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
-                          <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
-                          <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
-                          <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
-                          <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Appointment</button>
-                        </form>
+                        {% if appointment.is_ended %}
+                          <form method="post" action="{{ url_for('mark_doctor_appointment_completed', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-complete-form" data-doctor-appointment-complete-form>
+                            <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
+                            <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
+                            <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
+                            <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
+                            <button class="button secondary" type="button" data-open-doctor-complete>Mark Completed</button>
+                          </form>
+                        {% endif %}
+                        {% if appointment.is_past %}
+                          <form method="post" action="{{ url_for('mark_doctor_appointment_no_show', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-no-show-form" data-doctor-appointment-no-show-form>
+                            <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
+                            <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
+                            <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
+                            <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
+                            <button class="button secondary" type="button" data-open-doctor-no-show>Mark No Show</button>
+                          </form>
+                        {% endif %}
+                        {% if not appointment.is_past %}
+                          <form method="post" action="{{ url_for('cancel_doctor_appointment', appointment_id=appointment.appointment_id) }}" class="doctor-appointment-cancel-form" data-doctor-appointment-cancel-form>
+                            <input type="hidden" name="appointments_date" value="{{ appointments_date }}">
+                            <input type="hidden" name="appointments_status" value="{{ appointments_status }}">
+                            <input type="hidden" name="appointments_search" value="{{ appointments_search }}">
+                            <input type="hidden" name="appointments_offset" value="{{ appointments_offset }}">
+                            <button class="button danger-button" type="button" data-open-doctor-cancel>Cancel Slot</button>
+                          </form>
+                        {% endif %}
                       {% endif %}
                     </div>
                   </article>
@@ -436,7 +450,7 @@
             <div><p class="eyebrow">Please confirm</p><h2 id="doctor-appointment-cancel-title">Cancel appointment?</h2></div>
             <button class="icon-button" type="button" data-close-doctor-cancel aria-label="Close cancellation dialog">&times;</button>
           </div>
-          <p class="cancel-warning">Are you sure you want to cancel this appointment?</p>
+          <p class="cancel-warning">This will deactivate the slot and cancel every appointment booked for it, including this appointment. A refund record and cancellation email will be sent to each affected patient, and waitlist entries for this slot will be removed.</p>
           <div class="schedule-dialog-actions">
             <button class="button secondary" type="button" data-close-doctor-cancel>Close</button>
             <button class="button danger-button" type="button" id="confirm-doctor-appointment-cancel">Confirm</button>
@@ -453,6 +467,17 @@
             <button class="button danger-button" type="button" id="confirm-doctor-appointment-no-show">Confirm</button>
           </div>
         </dialog>
+        <dialog class="schedule-dialog cancel-confirm-dialog" id="doctor-appointment-complete-dialog" aria-labelledby="doctor-appointment-complete-title">
+          <div class="schedule-dialog-header">
+            <div><p class="eyebrow">Please confirm</p><h2 id="doctor-appointment-complete-title">Mark appointment completed?</h2></div>
+            <button class="icon-button" type="button" data-close-doctor-complete aria-label="Close completion confirmation">&times;</button>
+          </div>
+          <p class="cancel-warning">Confirm that the patient attended the consultation.</p>
+          <div class="schedule-dialog-actions">
+            <button class="button secondary" type="button" data-close-doctor-complete>Close</button>
+            <button class="button primary" type="button" id="confirm-doctor-appointment-complete">Confirm</button>
+          </div>
+        </dialog>
       </section>
 
       <section class="dashboard-view" id="consulting-view" data-view hidden>
@@ -461,7 +486,7 @@
           <div class="consulting-summary-chips"><span><strong>{{ consultations|selectattr('is_active')|list|length }}</strong> active</span><span><strong>{{ consultations|length }}</strong> total</span></div>
         </div>
         <section class="dashboard-panel consultation-create-panel">
-          <div class="panel-heading"><div><p class="eyebrow">Build your service menu</p><h2>Add a consultation type</h2><p class="panel-description">Choose a service and set its fee and booking capacity.</p></div></div>
+          <div class="panel-heading"><div><h2>Add a consultation type</h2></div></div>
           <form class="consultation-form" method="post" action="{{ url_for('create_consultation_type') }}">
             <fieldset class="configuration-controls consultation-create-fields" {{ 'disabled' if not profile.is_verified else '' }}>
               <label for="consultation-name">Consultation type
@@ -474,13 +499,13 @@
                 <input name="capacity" id="consultation-capacity" type="number" min="1" max="10" value="1" required>
               </label>
               <input name="duration_minutes" id="consultation-duration" type="hidden" value="15">
-              <button class="button primary consultation-add-button" type="submit">Add consultation</button>
+              <button class="button primary consultation-add-button" type="submit">Add</button>
             </fieldset>
           </form>
           {% if not profile.is_verified %}<p class="form-hint">Complete your profile verification to add or edit consultation types.</p>{% endif %}
         </section>
         <section class="dashboard-panel consultation-menu-panel">
-          <div class="panel-heading"><div><p class="eyebrow">Your services</p><h2>Consultation menu</h2><p class="panel-description">Update fees and capacity, or remove a service from your menu.</p></div><span class="count-label">{{ consultations|selectattr('is_active')|list|length }} active</span></div>
+          <div class="panel-heading"><div><h2>Consultation menu</h2></div><span class="count-label">{{ consultations|selectattr('is_active')|list|length }} active</span></div>
           <ul class="consultation-list">
             {% for consultation in consultations %}
               <li class="consultation-card {{ 'inactive-consultation' if not consultation.is_active else '' }}">
@@ -638,11 +663,21 @@
     const filterSchedule = () => {
       const selected = scheduleFilter?.value || 'all';
       const search = (patientSearch?.value || '').trim().toLocaleLowerCase();
+      const now = Date.now();
       document.querySelectorAll('.slot-cancel-form [name="status_filter"], #bulk-cancel-form [name="status_filter"]').forEach(input => {
         input.value = selected;
       });
       const matchingRows = [];
       scheduleRows.forEach(row => {
+        const slotStart = new Date(row.dataset.slotStart.replace(' ', 'T')).getTime();
+        const canCancel = Number.isFinite(slotStart) && slotStart > now;
+        const checkbox = row.querySelector('.slot-select');
+        const cancelForm = row.querySelector('[data-slot-cancel]');
+        if (checkbox) {
+          checkbox.disabled = !canCancel;
+          if (!canCancel) selectedSlotIds.delete(checkbox.value);
+        }
+        if (cancelForm) cancelForm.hidden = !canCancel;
         const statusMatches = selected === 'all' || row.dataset.slotStatus === selected;
         const searchMatches = !search || row.querySelector('.schedule-card-patients')?.textContent.toLocaleLowerCase().includes(search);
         if (statusMatches && searchMatches) matchingRows.push(row);
@@ -699,20 +734,37 @@
     });
 
     filterSchedule();
+    window.setInterval(filterSchedule, 15000);
 
     const detailsDialog = document.getElementById('appointment-details-dialog');
     const cancellationDialog = document.getElementById('cancel-slot-dialog');
     const bulkCancellationDialog = document.getElementById('bulk-cancel-dialog');
     let activeCancellationForm = null;
+    const parseIndiaDateTime = value => new Date(
+      /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+        ? value
+        : `${value.replace(' ', 'T')}+05:30`
+    );
     const displayDateTime = value => {
       if (!value) return 'Not available';
-      const normalized = value.endsWith('Z') ? value : `${value.replace(' ', 'T')}Z`;
-      const parsed = new Date(normalized);
+      const parsed = parseIndiaDateTime(value);
       return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat('en-GB', {
         day: '2-digit', month: 'short', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-      }).format(parsed);
+        hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+      }).format(parsed) + ' IST';
     };
+    document.querySelectorAll('[data-india-datetime]').forEach(element => {
+      element.textContent = displayDateTime(element.dataset.indiaDatetime);
+    });
+    document.querySelectorAll('[data-india-time]').forEach(element => {
+      const parsed = parseIndiaDateTime(element.dateTime);
+      if (!Number.isNaN(parsed.getTime())) {
+        element.textContent = new Intl.DateTimeFormat('en-GB', {
+          hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+          timeZone: 'Asia/Kolkata',
+        }).format(parsed) + ' IST';
+      }
+    });
     document.querySelectorAll('[data-open-appointment-details]').forEach(button => button.addEventListener('click', () => {
       document.getElementById('detail-patient-name').textContent = button.dataset.patientName;
       document.getElementById('detail-patient-id').textContent = button.dataset.patientId;
@@ -831,6 +883,23 @@
       activeDoctorAppointmentNoShowForm.elements.appointments_offset.value = doctorAppointmentOffset?.value || '0';
       activeDoctorAppointmentNoShowForm.requestSubmit();
     });
+    const doctorAppointmentCompleteDialog = document.getElementById('doctor-appointment-complete-dialog');
+    let activeDoctorAppointmentCompleteForm = null;
+    document.querySelectorAll('[data-open-doctor-complete]').forEach(button => button.addEventListener('click', () => {
+      activeDoctorAppointmentCompleteForm = button.closest('[data-doctor-appointment-complete-form]');
+      doctorAppointmentCompleteDialog.showModal();
+    }));
+    document.querySelectorAll('[data-close-doctor-complete]').forEach(button => button.addEventListener('click', () => {
+      doctorAppointmentCompleteDialog.close();
+    }));
+    document.getElementById('confirm-doctor-appointment-complete')?.addEventListener('click', () => {
+      if (!activeDoctorAppointmentCompleteForm) return;
+      activeDoctorAppointmentCompleteForm.elements.appointments_date.value = doctorAppointmentsDate?.value || '';
+      activeDoctorAppointmentCompleteForm.elements.appointments_status.value = doctorAppointmentStatus?.value || 'all';
+      activeDoctorAppointmentCompleteForm.elements.appointments_search.value = submittedDoctorAppointmentSearch;
+      activeDoctorAppointmentCompleteForm.elements.appointments_offset.value = doctorAppointmentOffset?.value || '0';
+      activeDoctorAppointmentCompleteForm.requestSubmit();
+    });
     document.querySelectorAll('[data-confirm-slot]').forEach(button => button.addEventListener('click', () => {
       activeCancellationForm = button.closest('form');
       const slot = button.closest('.schedule-card');
@@ -882,28 +951,78 @@
     const blackoutStart = document.getElementById('blackout-start');
     const blackoutEnd = document.getElementById('blackout-end');
     const blackoutHint = document.getElementById('blackout-form-hint');
+    const blackoutConfirmed = document.getElementById('blackout-confirmed');
     blackoutStart?.addEventListener('change', () => {
       blackoutEnd.min = blackoutStart.value || blackoutEnd.min;
-      if (blackoutEnd.value && blackoutEnd.value <= blackoutStart.value) {
+      if (blackoutEnd.value && blackoutEnd.value < blackoutStart.value) {
         blackoutEnd.value = '';
       }
       blackoutHint.textContent = blackoutStart.value
-        ? 'Choose an end time after the selected start.'
-        : 'The end time must be after the start time.';
+        ? 'Choose an end date on or after the selected start date.'
+        : 'The end date includes the full selected day.';
     });
     blackoutForm?.addEventListener('submit', event => {
-      if (blackoutStart.value && blackoutEnd.value && blackoutEnd.value <= blackoutStart.value) {
+      if (blackoutStart.value && blackoutEnd.value && blackoutEnd.value < blackoutStart.value) {
         event.preventDefault();
-        blackoutEnd.setCustomValidity('Choose an end time after the start time.');
+        blackoutEnd.setCustomValidity('Choose an end date on or after the selected start date.');
         blackoutEnd.reportValidity();
+        return;
       }
+      if (blackoutConfirmed.value === 'true') return;
+      event.preventDefault();
+      const submitButton = blackoutForm.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      blackoutHint.textContent = 'Checking booked appointments for these dates...';
+      fetch(blackoutForm.dataset.previewUrl, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          start_date: blackoutStart.value,
+          end_date: blackoutEnd.value
+        })
+      })
+        .then(async response => {
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || 'Could not check booked appointments.');
+          return result;
+        })
+        .then(result => {
+          const slotCount = Number(result.slot_count || 0);
+          if (slotCount && !window.confirm(
+            `${slotCount} slot(s) have booked appointments during these dates. ` +
+            'Cancel those appointments with a 100% doctor-cancellation refund and add the blackout?'
+          )) {
+            blackoutHint.textContent = 'No appointments were cancelled and no blackout was added.';
+            return;
+          }
+          blackoutConfirmed.value = 'true';
+          submitButton.disabled = false;
+          blackoutForm.requestSubmit();
+        })
+        .catch(error => {
+          blackoutHint.textContent = error.message;
+        })
+        .finally(() => {
+          submitButton.disabled = false;
+        });
     });
     blackoutEnd?.addEventListener('input', () => blackoutEnd.setCustomValidity(''));
 
     const patternList = document.getElementById('pattern-list');
     const weekdays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
     const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    let availabilityToastTimeout;
     document.getElementById('add-pattern')?.addEventListener('click', () => {
+      if (!activeConsultations.length) {
+        const toast = document.getElementById('availability-toast');
+        toast.textContent = 'First choose a consulting type.';
+        toast.hidden = false;
+        window.clearTimeout(availabilityToastTimeout);
+        availabilityToastTimeout = window.setTimeout(() => {
+          toast.hidden = true;
+        }, 3000);
+        return;
+      }
       const row = document.createElement('div');
       row.className = 'pattern-row';
       row.dataset.saved = 'false';

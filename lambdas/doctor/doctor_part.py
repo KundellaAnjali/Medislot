@@ -1,9 +1,10 @@
 import json
 import logging
 import os
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from time import perf_counter
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -11,21 +12,26 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 from slot_queries import query_slots_in_range
 lambda_client = boto3.client("lambda")
+eventbridge = boto3.client("events")
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
 SLOT_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
+WAITLIST_TABLE_NAME = os.environ["WAITLIST_TABLE_NAME"]
 PHOTO_BUCKET_NAME = os.environ["PHOTO_BUCKET_NAME"]
+EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "default")
 
 ssm = boto3.client("ssm")
 s3 = boto3.client("s3")
 cloudwatch = boto3.client("cloudwatch")
 dynamodb = boto3.resource("dynamodb")
 slots_table = dynamodb.Table(SLOT_TABLE_NAME)
+waitlists_table = dynamodb.Table(WAITLIST_TABLE_NAME)
 parameter_cache = {}
 METRIC_NAMESPACE = "MediSlot/Doctor"
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 CONSULTATION_RULES = {
     "Quick Consult": (15, 1),
@@ -112,8 +118,8 @@ def lock_unbooked_slots_for_blackout(doctor_id, start_utc, end_utc):
         while True:
             result = slots_table.query(**query_args)
             for slot in result.get("Items", []):
-                slot_start = parse_utc_datetime(slot["slot_start_time"])
-                slot_end = parse_utc_datetime(slot["slot_end_time"])
+                slot_start = parse_india_datetime(slot["slot_start_time"])
+                slot_end = parse_india_datetime(slot["slot_end_time"])
                 if slot_start >= end_utc or slot_end <= start_utc:
                     continue
 
@@ -418,23 +424,23 @@ def parse_sql_time(value):
     return (datetime.min + timedelta(seconds=seconds)).time()
 
 
-def utc_iso(value):
-    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
-        "+00:00", "Z"
+def india_iso(value):
+    return value.astimezone(INDIA_TIMEZONE).isoformat(timespec="seconds")
+
+
+def india_day_bounds(day):
+    start = datetime.combine(day, time.min, tzinfo=INDIA_TIMEZONE)
+    end = datetime.combine(
+        day + timedelta(days=1),
+        time.min,
+        tzinfo=INDIA_TIMEZONE,
     )
-
-
-def utc_day_bounds(day):
-    start = datetime.combine(day, time.min, tzinfo=timezone.utc)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone.utc)
     return start, end
 
 
-def parse_utc_datetime(value):
-    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+def parse_india_datetime(value):
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+05:30"))
+    return parsed.replace(tzinfo=INDIA_TIMEZONE)
 
 
 def slots_for_availability_pattern(
@@ -449,7 +455,7 @@ def slots_for_availability_pattern(
         for slot in result.get("Items", []):
             if int(slot.get("consultation_type_id", -1)) != consultation_id:
                 continue
-            slot_start = parse_utc_datetime(slot["slot_start_time"])
+            slot_start = parse_india_datetime(slot["slot_start_time"])
             local_day = slot.get("local_date")
             if isinstance(local_day, str):
                 local_day = date.fromisoformat(local_day)
@@ -462,6 +468,25 @@ def slots_for_availability_pattern(
             slot_time = slot_start.timetz().replace(tzinfo=None)
             if start_time <= slot_time < end_time:
                 matching_slots.append(slot)
+        last_key = result.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        query_args["ExclusiveStartKey"] = last_key
+    return matching_slots
+
+
+def slots_for_consultation_type(doctor_id, consultation_id):
+    query_args = {
+        "KeyConditionExpression": Key("doctor_id").eq(doctor_id),
+    }
+    matching_slots = []
+    while True:
+        result = slots_table.query(**query_args)
+        matching_slots.extend(
+            slot
+            for slot in result.get("Items", [])
+            if int(slot.get("consultation_type_id", -1)) == consultation_id
+        )
         last_key = result.get("LastEvaluatedKey")
         if not last_key:
             break
@@ -541,22 +566,6 @@ def consultation_type_has_slots(doctor_id, consultation_id):
         query_args["ExclusiveStartKey"] = last_key
 
 
-def delete_unused_consultation_type(cursor, consultation_id):
-    cursor.execute(
-        "SELECT 1 FROM doctor_consulting_types WHERE consultation_type_id = %s LIMIT 1",
-        (consultation_id,),
-    )
-    if cursor.fetchone():
-        return
-    cursor.execute(
-        "SELECT 1 FROM appointments WHERE consultation_type_id = %s LIMIT 1",
-        (consultation_id,),
-    )
-    if not cursor.fetchone():
-        cursor.execute(
-            "DELETE FROM consultation_types WHERE consultation_type_id = %s",
-            (consultation_id,),
-        )
 def delete_slots_for_blackout(doctor_id, start_utc, end_utc):
     query_args = {
         "KeyConditionExpression": Key("doctor_id").eq(doctor_id),
@@ -567,16 +576,155 @@ def delete_slots_for_blackout(doctor_id, start_utc, end_utc):
 
         for slot in result.get("Items", []):
 
-            slot_start = parse_utc_datetime(slot["slot_start_time"])
-            slot_end = parse_utc_datetime(slot["slot_end_time"])
+            slot_start = parse_india_datetime(slot["slot_start_time"])
+            slot_end = parse_india_datetime(slot["slot_end_time"])
 
             if slot_start < end_utc and slot_end > start_utc:
+                delete_waitlists_for_slot(int(slot["slot_id"]))
                 remove_or_block_blackout_slot(doctor_id, slot)
 
         if "LastEvaluatedKey" not in result:
             break
 
         query_args["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+
+
+def delete_waitlists_for_slot(slot_id):
+    query_args = {
+        "KeyConditionExpression": Key("slot_id").eq(slot_id),
+    }
+
+    while True:
+        result = waitlists_table.query(**query_args)
+        entries = result.get("Items", [])
+        if entries:
+            publish_blackout_waitlist_removals(entries)
+            for entry in entries:
+                transaction = [
+                    {
+                        "Delete": {
+                            "TableName": WAITLIST_TABLE_NAME,
+                            "Key": {
+                                "slot_id": {
+                                    "N": str(int(entry["slot_id"]))
+                                },
+                                "patient_id": {
+                                    "N": str(int(entry["patient_id"]))
+                                },
+                            },
+                            "ConditionExpression": (
+                                "waitlist_id = :waitlist_id"
+                            ),
+                            "ExpressionAttributeValues": {
+                                ":waitlist_id": {
+                                    "S": str(entry["waitlist_id"])
+                                },
+                            },
+                        }
+                    }
+                ]
+                token_slot_id = entry.get("capacity_token_slot_id")
+                if token_slot_id is not None:
+                    transaction.append(
+                        {
+                            "Delete": {
+                                "TableName": WAITLIST_TABLE_NAME,
+                                "Key": {
+                                    "slot_id": {
+                                        "N": str(int(token_slot_id))
+                                    },
+                                    "patient_id": {
+                                        "N": str(int(entry["patient_id"]))
+                                    },
+                                },
+                                "ConditionExpression": (
+                                    "waitlist_id = :waitlist_id "
+                                    "AND #status = :reserved"
+                                ),
+                                "ExpressionAttributeNames": {
+                                    "#status": "status"
+                                },
+                                "ExpressionAttributeValues": {
+                                    ":waitlist_id": {
+                                        "S": str(entry["waitlist_id"])
+                                    },
+                                    ":reserved": {
+                                        "S": "CAPACITY_RESERVED"
+                                    },
+                                },
+                            }
+                        }
+                    )
+                waitlists_table.meta.client.transact_write_items(
+                    TransactItems=transaction
+                )
+
+        last_key = result.get("LastEvaluatedKey")
+        if not last_key:
+            return
+        query_args["ExclusiveStartKey"] = last_key
+
+
+def publish_blackout_waitlist_removals(entries):
+    for offset in range(0, len(entries), 10):
+        batch = entries[offset : offset + 10]
+        result = eventbridge.put_events(
+            Entries=[
+                {
+                    "EventBusName": EVENT_BUS_NAME,
+                    "Source": "medislot.appointments",
+                    "DetailType": "WaitlistRemovedBlackout",
+                    "Detail": json.dumps(
+                        {
+                            "notification_id": (
+                                f"waitlist-blackout-removed-{entry['waitlist_id']}"
+                            ),
+                            "waitlist_id": entry["waitlist_id"],
+                            "patient_id": str(entry["patient_id"]),
+                            "doctor_id": str(entry["doctor_id"]),
+                            "slot_id": str(entry["slot_id"]),
+                            "slot_start_time": entry["slot_start_time"],
+                            "consultation_type_id": int(
+                                entry["consultation_type_id"]
+                            ),
+                            "reason": (
+                                "The doctor is unavailable due to a scheduled blackout."
+                            ),
+                            "status": "REMOVED",
+                        },
+                        separators=(",", ":"),
+                    ),
+                }
+                for entry in batch
+            ],
+        )
+        published_entries = result.get("Entries", [])
+        failed_count = result.get("FailedEntryCount", 0)
+        if (
+            failed_count
+            or len(published_entries) != len(batch)
+            or any(
+                entry.get("ErrorCode") or not entry.get("EventId")
+                for entry in published_entries
+            )
+        ):
+            failures = [
+                entry
+                for entry in published_entries
+                if entry.get("ErrorCode") or not entry.get("EventId")
+            ]
+            logger.error(
+                "Could not publish blackout waitlist removal notifications: "
+                "failed_count=%s expected_count=%s returned_count=%s failures=%s",
+                failed_count,
+                len(batch),
+                len(published_entries),
+                failures,
+            )
+            raise RuntimeError(
+                "Could not publish all blackout waitlist removal notifications."
+            )
+
 
 def route_doctor_api(event):
     user_id = get_actor(event)
@@ -650,7 +798,7 @@ def route_doctor_api(event):
                 if method != "GET":
                     require_verified_doctor(cursor, doctor_id)
                 return blackouts_route(
-                    connection, cursor, doctor_id, method, parts[2:], body
+                    connection, cursor, doctor_id, method, parts[2:], body, query
                 )
 
             if parts == ["me", "schedule"] and method == "GET":
@@ -842,7 +990,7 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
             FROM doctor_consulting_types dct
             JOIN consultation_types ct
               ON ct.consultation_type_id = dct.consultation_type_id
-            WHERE dct.doctor_id = %s
+            WHERE dct.doctor_id = %s AND dct.is_active = TRUE
             ORDER BY ct.consultation_type_id
             """,
             (doctor_id,),
@@ -875,7 +1023,9 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
                         FROM doctor_consulting_types dct
                         JOIN consultation_types ct
                             ON ct.consultation_type_id = dct.consultation_type_id
-                        WHERE dct.consultation_type_id = %s AND dct.doctor_id = %s
+                        WHERE dct.consultation_type_id = %s
+                          AND dct.doctor_id = %s
+                          AND dct.is_active = TRUE
             """,
             (consultation_id, doctor_id),
         )
@@ -914,43 +1064,89 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
                     UPDATE availability_patterns
                     SET consultation_type_id = %s
                     WHERE doctor_id = %s AND consultation_type_id = %s
+                      AND is_active = TRUE
                     """,
                     (target_id, doctor_id, consultation_id),
                 )
             if target_id != consultation_id:
                 cursor.execute(
-                    "DELETE FROM doctor_consulting_types "
-                    "WHERE consultation_type_id = %s AND doctor_id = %s",
+                    """
+                    UPDATE doctor_consulting_types
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                    """,
                     (consultation_id, doctor_id),
                 )
-                delete_unused_consultation_type(cursor, consultation_id)
             connection.commit()
             return response(200, {"message": "Consultation type updated"})
         if method == "DELETE":
-            cursor.execute(
-                "SELECT 1 FROM availability_patterns "
-                "WHERE consultation_type_id = %s AND doctor_id = %s LIMIT 1",
-                (consultation_id, doctor_id),
+            slots_to_remove = slots_for_consultation_type(
+                doctor_id, consultation_id
             )
-            has_availability = cursor.fetchone() is not None
-            has_slots = consultation_type_has_slots(doctor_id, consultation_id)
-            if has_availability or has_slots:
+            if any(
+                int(slot.get("booked_count", 0)) > 0
+                for slot in slots_to_remove
+            ):
                 raise ConflictError(
-                    "Remove this consultation type's availability and generated slots before deleting it."
+                    "This consultation type cannot be deactivated while "
+                    "appointments are booked in its slots."
                 )
-            cursor.execute(
-                "DELETE FROM doctor_consulting_types "
-                "WHERE consultation_type_id = %s AND doctor_id = %s",
-                (consultation_id, doctor_id),
+            retired_slots = retire_availability_slots(
+                doctor_id, slots_to_remove
             )
-            delete_unused_consultation_type(cursor, consultation_id)
-            connection.commit()
+            try:
+                cursor.execute(
+                    """
+                    UPDATE availability_patterns
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                      AND is_active = TRUE
+                    """,
+                    (consultation_id, doctor_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE doctor_consulting_types
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                    """,
+                    (consultation_id, doctor_id),
+                )
+                connection.commit()
+            except Exception:
+                restore_open_availability_slots(retired_slots)
+                raise
+
+            for slot in slots_to_remove:
+                key = {
+                    "doctor_id": doctor_id,
+                    "slot_start_time": slot["slot_start_time"],
+                }
+                try:
+                    slots_table.delete_item(
+                        Key=key,
+                        ConditionExpression="booked_count = :zero",
+                        ExpressionAttributeValues={":zero": 0},
+                    )
+                except ClientError as error:
+                    if error.response["Error"]["Code"] != (
+                        "ConditionalCheckFailedException"
+                    ):
+                        raise
+                    if slots_table.get_item(
+                        Key=key, ConsistentRead=True
+                    ).get("Item"):
+                        raise ConflictError(
+                            "Consultation type could not be deactivated because "
+                            "a slot changed while the update was being saved. "
+                            "Please reload and try again."
+                        ) from error
             logger.info(
-                "Consultation type %s deleted for doctor %s",
+                "Consultation type %s deactivated for doctor %s",
                 consultation_id,
                 doctor_id,
             )
-            return response(200, {"message": "Consultation type deleted"})
+            return response(200, {"message": "Consultation type deactivated"})
     raise LookupError("Consultation type endpoint not found")
 
 
@@ -965,6 +1161,8 @@ def availability_route(connection, cursor, doctor_id, method, body):
                             ON dct.consultation_type_id = ap.consultation_type_id
                          AND dct.doctor_id = ap.doctor_id
                         WHERE ap.doctor_id = %s
+                          AND ap.is_active = TRUE
+                          AND dct.is_active = TRUE
             ORDER BY ap.day_of_week, ap.start_time
             """,
             (doctor_id,),
@@ -1022,7 +1220,7 @@ def availability_route(connection, cursor, doctor_id, method, body):
         """
         SELECT pattern_id, consultation_type_id, day_of_week, start_time, end_time
         FROM availability_patterns
-        WHERE doctor_id = %s
+        WHERE doctor_id = %s AND is_active = TRUE
         """,
         (doctor_id,),
     )
@@ -1073,7 +1271,11 @@ def availability_route(connection, cursor, doctor_id, method, body):
             )
             if value not in requested_patterns:
                 cursor.execute(
-                    "DELETE FROM availability_patterns WHERE pattern_id = %s",
+                    """
+                    UPDATE availability_patterns
+                    SET is_active = FALSE
+                    WHERE pattern_id = %s
+                    """,
                     (pattern["pattern_id"],),
                 )
 
@@ -1117,7 +1319,7 @@ def availability_route(connection, cursor, doctor_id, method, body):
     )
     if not 1 <= window_days <= 90:
         raise ValueError("booking-window-days must be between 1 and 90")
-    start_day = datetime.now(timezone.utc).date()
+    start_day = datetime.now(INDIA_TIMEZONE).date()
     queue_slot_materialization(
         start_day,
         start_day + timedelta(days=window_days - 1),
@@ -1126,58 +1328,91 @@ def availability_route(connection, cursor, doctor_id, method, body):
     return response(200, {"patterns_saved": len(normalized)})
 
 
-def blackouts_route(connection, cursor, doctor_id, method, tail, body):
+def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
+    if tail == ["booked-appointments"] and method == "GET":
+        try:
+            start_day = date.fromisoformat(query.get("start_date", ""))
+            end_day = date.fromisoformat(query.get("end_date", ""))
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "start_date and end_date must use YYYY-MM-DD format"
+            ) from error
+        if end_day < start_day:
+            raise ValueError("end_date must be on or after start_date")
+        start_ist, _ = india_day_bounds(start_day)
+        _, end_ist = india_day_bounds(end_day)
+        cursor.execute(
+            """
+            SELECT MIN(appointment_id) AS appointment_id
+            FROM appointments
+            WHERE doctor_id = %s
+              AND status = 'BOOKED'
+              AND COALESCE(slot_start_time, appointment_datetime) >= %s
+              AND COALESCE(slot_start_time, appointment_datetime) < %s
+              AND COALESCE(slot_start_time, appointment_datetime) > %s
+            GROUP BY slot_id,
+                     COALESCE(slot_start_time, appointment_datetime)
+            ORDER BY COALESCE(slot_start_time, appointment_datetime)
+            """,
+            (
+                doctor_id,
+                start_ist.replace(tzinfo=None),
+                end_ist.replace(tzinfo=None),
+                datetime.now(INDIA_TIMEZONE).replace(tzinfo=None),
+            ),
+        )
+        appointment_ids = [
+            int(row["appointment_id"]) for row in cursor.fetchall()
+        ]
+        return response(
+            200,
+            {
+                "appointment_ids": appointment_ids,
+                "slot_count": len(appointment_ids),
+            },
+        )
     if not tail and method == "GET":
         cursor.execute(
             """
-            SELECT blackout_id, start_datetime, end_datetime
-            FROM blackout_dates WHERE doctor_id = %s ORDER BY start_datetime
+            SELECT blackout_id, start_date, end_date
+            FROM blackout_dates
+            WHERE doctor_id = %s
+            ORDER BY start_date
             """,
             (doctor_id,),
         )
         blackouts = cursor.fetchall()
         for blackout in blackouts:
-            blackout["start_display"] = blackout["start_datetime"].strftime(
-                "%d %b %Y %H:%M UTC"
-            )
-            blackout["end_display"] = blackout["end_datetime"].strftime(
-                "%d %b %Y %H:%M UTC"
-            )
+            blackout["start_display"] = blackout["start_date"].strftime("%d %b %Y")
+            blackout["end_display"] = blackout["end_date"].strftime("%d %b %Y")
         return response(200, {"blackouts": blackouts})
     if not tail and method == "POST":
-        if body.get("start_datetime") and body.get("end_datetime"):
-            start_utc = parse_utc_datetime(body["start_datetime"])
-            end_utc = parse_utc_datetime(body["end_datetime"])
-        else:
-            start_day = date.fromisoformat(
-                body.get("start_date", body.get("date", ""))
-            )
-            end_day = date.fromisoformat(
-                body.get("end_date", body.get("date", ""))
-            )
-            if end_day < start_day:
-                raise ValueError("end_date must be on or after start_date")
-            start_utc, _ = utc_day_bounds(start_day)
-            _, end_utc = utc_day_bounds(end_day)
-        if end_utc <= start_utc:
-            raise ValueError("Blackout end must be after its start")
+        try:
+            start_day = date.fromisoformat(body.get("start_date", ""))
+            end_day = date.fromisoformat(body.get("end_date", ""))
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "start_date and end_date must use YYYY-MM-DD format"
+            ) from error
+        if end_day < start_day:
+            raise ValueError("end_date must be on or after start_date")
+        if start_day < datetime.now(INDIA_TIMEZONE).date():
+            raise ValueError("start_date must be today or a future date")
+        start_ist, _ = india_day_bounds(start_day)
+        _, end_ist = india_day_bounds(end_day)
         locked_slots = lock_unbooked_slots_for_blackout(
             doctor_id,
-            start_utc,
-            end_utc,
+            start_ist,
+            end_ist,
         )
         committed = False
         try:
             cursor.execute(
                 """
-                INSERT INTO blackout_dates (doctor_id, start_datetime, end_datetime)
+                INSERT INTO blackout_dates (doctor_id, start_date, end_date)
                 VALUES (%s, %s, %s)
                 """,
-                (
-                    doctor_id,
-                    start_utc.replace(tzinfo=None),
-                    end_utc.replace(tzinfo=None),
-                ),
+                (doctor_id, start_day, end_day),
             )
             blackout_id = cursor.lastrowid
             connection.commit()
@@ -1185,12 +1420,12 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
 
             delete_slots_for_blackout(
                 doctor_id,
-                start_utc,
-                end_utc,
+                start_ist,
+                end_ist,
             )
             queue_slot_materialization(
-                start_utc.date(),
-                (end_utc - timedelta(microseconds=1)).date(),
+                start_day,
+                end_day,
             )
         except Exception:
             if not committed:
@@ -1208,7 +1443,7 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
 
         cursor.execute(
             """
-            SELECT blackout_id, start_datetime, end_datetime
+            SELECT blackout_id, start_date, end_date
             FROM blackout_dates
             WHERE blackout_id = %s
             AND doctor_id = %s
@@ -1221,13 +1456,14 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body):
         if not removed_blackout:
             raise LookupError("Blackout date not found")
 
-        affected_day = removed_blackout["start_datetime"].date()
-        last_affected_day = (
-            removed_blackout["end_datetime"] - timedelta(microseconds=1)
-        ).date()
+        affected_day = removed_blackout["start_date"]
+        last_affected_day = removed_blackout["end_date"]
 
         cursor.execute(
-            "DELETE FROM blackout_dates WHERE blackout_id = %s AND doctor_id = %s",
+            """
+            DELETE FROM blackout_dates
+            WHERE blackout_id = %s AND doctor_id = %s
+            """,
             (blackout_id, doctor_id),
         )
 
@@ -1255,12 +1491,12 @@ def get_day_schedule(cursor, doctor_id, query):
     if not query.get("date"):
         raise ValueError("date query parameter is required (YYYY-MM-DD)")
     local_day = date.fromisoformat(query["date"])
-    start_utc, end_utc = utc_day_bounds(local_day)
+    start_utc, end_utc = india_day_bounds(local_day)
     slots = query_slots_in_range(
         slots_table,
         doctor_id,
-        utc_iso(start_utc),
-        utc_iso(end_utc - timedelta(seconds=1)),
+        india_iso(start_utc),
+        india_iso(end_utc - timedelta(seconds=1)),
     )
     consultation_ids = {
         int(item["consultation_type_id"]) for item in slots
@@ -1292,11 +1528,11 @@ def get_day_schedule(cursor, doctor_id, query):
             f"""
             SELECT a.slot_id, a.appointment_id, a.patient_id,
                    a.created_at, p.first_name, p.last_name,
-                   p.phone_number, a.appointment_status
+                   p.phone_number, a.status
             FROM appointments a
             JOIN patients p ON p.patient_id = a.patient_id
             WHERE a.doctor_id = %s AND a.slot_id IN ({placeholders})
-              AND a.appointment_status IN ('CONFIRMED', 'COMPLETED', 'NO_SHOW')
+              AND a.status IN ('BOOKED', 'COMPLETED', 'NO_SHOW')
             ORDER BY a.appointment_id
             """,
             (doctor_id, *slot_ids),
@@ -1313,9 +1549,17 @@ def get_day_schedule(cursor, doctor_id, query):
         item["consultation_name"] = consultation.get("consultation_name", "")
         item["duration_minutes"] = consultation.get("duration_minutes")
         item["consultation_fee"] = consultation.get("fee")
+        item["slot_start_time"] = india_iso(
+            parse_india_datetime(item["slot_start_time"])
+        )
+        item["slot_end_time"] = india_iso(
+            parse_india_datetime(item["slot_end_time"])
+        )
         item["start_time"] = item["slot_start_time"]
         item["end_time"] = item["slot_end_time"]
-    slots.sort(key=lambda item: item["slot_start_time"])
+    slots.sort(
+        key=lambda item: parse_india_datetime(item["slot_start_time"])
+    )
     return response(200, {"date": local_day.isoformat(), "slots": slots})
 
 

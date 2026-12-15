@@ -2,7 +2,8 @@ import json
 import logging
 import os
 import re
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
@@ -14,12 +15,23 @@ logger.setLevel(logging.INFO)
 
 METRIC_NAMESPACE = "MediSlot/Patient"
 ENVIRONMENT = os.environ["ENVIRONMENT_NAME"]
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")
 ssm = boto3.client("ssm")
 slots_table = dynamodb.Table(os.environ["SLOTS_TABLE_NAME"])
 parameter_cache = {}
+
+
+def parse_india_datetime(value):
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+05:30"))
+    return parsed.replace(tzinfo=INDIA_TIMEZONE)
+
+
+def india_iso(value):
+    precision = "microseconds" if value.microsecond else "seconds"
+    return value.isoformat(timespec=precision)
 
 
 class AvailabilityValidationError(Exception):
@@ -98,12 +110,17 @@ def get_doctor_id(event):
 
 def get_slots(doctor_id, start_date, end_date):
     start_time = datetime.combine(
-        start_date, time.min, tzinfo=timezone.utc
-    ).isoformat(timespec="seconds").replace("+00:00", "Z")
-    end_time = datetime.combine(
-        end_date, time.max.replace(microsecond=0), tzinfo=timezone.utc
-    ).isoformat(timespec="seconds").replace("+00:00", "Z")
-    now = datetime.now(timezone.utc)
+        start_date, time.min, tzinfo=INDIA_TIMEZONE
+    ).isoformat(timespec="seconds")
+    end_time = (
+        datetime.combine(
+            end_date + timedelta(days=1),
+            time.min,
+            tzinfo=INDIA_TIMEZONE,
+        )
+        - timedelta(seconds=1)
+    ).isoformat(timespec="seconds")
+    now = datetime.now(INDIA_TIMEZONE)
     slots = []
     for slot in query_slots_in_range(
         slots_table,
@@ -111,9 +128,7 @@ def get_slots(doctor_id, start_date, end_date):
         start_time,
         end_time,
     ):
-        slot_start = datetime.fromisoformat(
-            slot["slot_start_time"].replace("Z", "+00:00")
-        )
+        slot_start = parse_india_datetime(slot["slot_start_time"])
         if slot_start <= now:
             continue
         if int(slot.get("status", 1)) != 1:
@@ -125,16 +140,16 @@ def get_slots(doctor_id, start_date, end_date):
                 "slot_id": int(slot["slot_id"]),
                 "doctor_id": int(slot["doctor_id"]),
                 "consultation_type_id": int(slot["consultation_type_id"]),
-                "start_time": slot["slot_start_time"],
-                "end_time": slot["slot_end_time"],
+                "start_time": india_iso(slot_start),
+                "end_time": india_iso(parse_india_datetime(slot["slot_end_time"])),
                 "capacity": capacity,
                 "booked_count": booked_count,
-                "available_seats": capacity - booked_count,
+                "available_seats": max(capacity - booked_count, 0),
                 "is_full": booked_count >= capacity,
             }
         )
 
-    slots.sort(key=lambda slot: slot["start_time"])
+    slots.sort(key=lambda slot: parse_india_datetime(slot["start_time"]))
     return slots
 
 
@@ -157,6 +172,31 @@ def consultation_names_by_id(consultation_type_ids):
                 int(row["consultation_type_id"]): row["consultation_name"]
                 for row in cursor.fetchall()
             }
+    finally:
+        connection.close()
+
+
+def patient_booked_slot_ids(user_id, doctor_id, slots):
+    if not slots:
+        return set()
+    placeholders = ",".join(["%s"] * len(slots))
+    slot_ids = [int(slot["slot_id"]) for slot in slots]
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT DISTINCT a.slot_id
+                FROM appointments a
+                JOIN patients p ON p.patient_id = a.patient_id
+                WHERE p.user_id = %s
+                  AND a.doctor_id = %s
+                  AND a.slot_id IN ({placeholders})
+                  AND a.status = 'BOOKED'
+                """,
+                (user_id, doctor_id, *slot_ids),
+            )
+            return {int(row["slot_id"]) for row in cursor.fetchall()}
     finally:
         connection.close()
 
@@ -190,6 +230,11 @@ def lambda_handler(event, context):
 
     try:
         slots = get_slots(doctor_id, start_date, end_date)
+        booked_slot_ids = patient_booked_slot_ids(
+            int(authorizer["userId"]),
+            doctor_id,
+            slots,
+        )
         consultation_names = consultation_names_by_id(
             {slot["consultation_type_id"] for slot in slots}
         )
@@ -197,6 +242,9 @@ def lambda_handler(event, context):
             slot["consultation_type"] = consultation_names.get(
                 slot["consultation_type_id"],
                 "Consultation",
+            )
+            slot["patient_has_active_booking"] = (
+                slot["slot_id"] in booked_slot_ids
             )
         publish_metric("DoctorAvailabilitySuccesses", 1)
         publish_metric("DoctorAvailabilitySlotsReturned", len(slots))

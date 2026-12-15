@@ -5,7 +5,8 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
@@ -28,9 +29,10 @@ SLOTS_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
 IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
 ENVIRONMENT = os.environ.get("ENVIRONMENT_NAME", "").lower()
 RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
-UTC_SLOT_TIME_PATTERN = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$"
+IST_SLOT_TIME_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
 )
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")
@@ -55,12 +57,12 @@ def response(status_code, payload):
 def publish_metric(metric_name, value=1):
     try:
         cloudwatch.put_metric_data(
-            Namespace="MediSlot/Patient",
+            Namespace="medislot",
             MetricData=[
                 {
                     "MetricName": metric_name,
                     "Value": value,
-                    "Unit": "Count",
+                    "Unit": "Percent" if metric_name == "SlotUtilisationPercent" else "Count",
                 }
             ],
         )
@@ -115,26 +117,22 @@ def parse_booking_request(event):
         raise BookingError(400, "doctor_id must be a positive integer.")
 
     value = body["slot_start_time"]
-    if not isinstance(value, str) or not UTC_SLOT_TIME_PATTERN.fullmatch(value):
+    if not isinstance(value, str) or not IST_SLOT_TIME_PATTERN.fullmatch(value):
         raise BookingError(
             400,
-            "slot_start_time must be a UTC ISO-8601 timestamp.",
+            "slot_start_time must be an IST ISO-8601 timestamp with +05:30 offset.",
         )
     try:
-        slot_start = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        slot_start = datetime.fromisoformat(value)
     except ValueError as error:
         raise BookingError(
             400,
-            "slot_start_time must be a valid UTC ISO-8601 timestamp.",
+            "slot_start_time must be a valid IST ISO-8601 timestamp.",
         ) from error
-    if slot_start.utcoffset() != timezone.utc.utcoffset(slot_start):
-        raise BookingError(400, "slot_start_time must be in UTC.")
+    if slot_start.utcoffset() != INDIA_TIMEZONE.utcoffset(slot_start):
+        raise BookingError(400, "slot_start_time must be in India Standard Time.")
     timespec = "microseconds" if slot_start.microsecond else "seconds"
-    slot_start_time = (
-        slot_start.astimezone(timezone.utc)
-        .isoformat(timespec=timespec)
-        .replace("+00:00", "Z")
-    )
+    slot_start_time = slot_start.isoformat(timespec=timespec)
     payment_method = body.get("payment_method", "UPI")
     if (
         not isinstance(payment_method, str)
@@ -178,13 +176,11 @@ def get_slot(doctor_id, slot_start_time):
 
 
 def validate_slot(slot):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(INDIA_TIMEZONE)
     try:
-        slot_start = datetime.fromisoformat(
-            slot["slot_start_time"].replace("Z", "+00:00")
-        )
+        slot_start = datetime.fromisoformat(slot["slot_start_time"])
         if slot_start.tzinfo is None:
-            slot_start = slot_start.replace(tzinfo=timezone.utc)
+            slot_start = slot_start.replace(tzinfo=INDIA_TIMEZONE)
         capacity = int(slot["capacity"])
         booked_count = int(slot["booked_count"])
         version = int(slot["version"])
@@ -196,11 +192,19 @@ def validate_slot(slot):
         raise BookingError(409, "This appointment slot is not active.")
     if slot_start <= now:
         raise BookingError(409, "This appointment slot is in the past.")
-    if capacity < 1 or booked_count < 0 or version < 0:
+    if (
+        capacity < 1
+        or booked_count < 0
+        or version < 0
+    ):
         raise RuntimeError("Slot record contains invalid booking values.")
     if booked_count >= capacity:
+        publish_metric("BookingsRejectedFull")
         raise BookingError(409, "This appointment slot is fully booked.")
-    return capacity, booked_count, version, now
+    reservation_cutoff = now.replace(microsecond=0)
+    if now.microsecond:
+        reservation_cutoff += timedelta(seconds=1)
+    return capacity, booked_count, version, reservation_cutoff
 
 
 def reserve_slot(doctor_id, slot_start_time, slot):
@@ -208,6 +212,7 @@ def reserve_slot(doctor_id, slot_start_time, slot):
         if slot is None:
             raise BookingError(404, "Appointment slot was not found.")
         _, booked_count, version, now = validate_slot(slot)
+        publish_metric("ConditionalCheckRequests")
         try:
             result = slots_table.update_item(
                 Key={
@@ -236,19 +241,32 @@ def reserve_slot(doctor_id, slot_start_time, slot):
                     ":active": 1,
                     ":booked_count": booked_count,
                     ":version": version,
-                    ":now": now.isoformat(timespec="seconds").replace(
-                        "+00:00", "Z"
-                    ),
+                    ":now": now.isoformat(timespec="seconds"),
                 },
                 ReturnValues="ALL_NEW",
             )
-            return result["Attributes"]
+            slot = result["Attributes"]
+            publish_metric(
+                "SlotUtilisationPercent",
+                100 * int(slot["booked_count"]) / int(slot["capacity"]),
+            )
+            return slot
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") != (
                 "ConditionalCheckFailedException"
             ):
                 raise
+            publish_metric("ConditionalCheckFailures")
             if retry_index == len(RETRY_DELAYS):
+                current_slot = get_slot(doctor_id, slot_start_time)
+                if current_slot and int(current_slot["booked_count"]) >= int(
+                    current_slot["capacity"]
+                ):
+                    publish_metric("BookingsRejectedFull")
+                    raise BookingError(
+                        409,
+                        "This appointment slot is fully booked.",
+                    ) from error
                 raise BookingError(
                     409,
                     "This slot changed while you were booking. Please try again.",
@@ -393,6 +411,8 @@ def lambda_handler(event, context):
             )
             return response(402, result)
         publish_metric("SuccessfulBookings")
+        if created:
+            publish_metric("AppointmentsBooked")
         logger.info(
             "Appointment booked: patient_user_id=%s doctor_id=%s "
             "appointment_id=%s payment_method=%s transaction_id=%s "

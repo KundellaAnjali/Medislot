@@ -517,29 +517,6 @@ def lambda_handler(event, context):
                     WHERE slot_start_time IS NULL
                     """
                 )
-            if "status" not in appointment_columns:
-                cursor.execute(
-                    """
-                    ALTER TABLE appointments
-                    ADD COLUMN status VARCHAR(32) NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    UPDATE appointments
-                    SET status = CASE
-                        WHEN appointment_status = 'CONFIRMED' THEN 'BOOKED'
-                        ELSE appointment_status
-                    END
-                    WHERE status IS NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    ALTER TABLE appointments
-                    MODIFY status VARCHAR(32) NOT NULL DEFAULT 'BOOKED'
-                    """
-                )
             if "cancelled_by" not in appointment_columns:
                 cursor.execute(
                     "ALTER TABLE appointments ADD COLUMN cancelled_by VARCHAR(16) NULL"
@@ -561,7 +538,6 @@ def lambda_handler(event, context):
                     "idx_appointments_completion",
                     (
                         "status",
-                        "appointment_status",
                         "slot_start_time",
                         "appointment_datetime",
                     ),
@@ -612,6 +588,12 @@ def lambda_handler(event, context):
             availability_columns = {
                 column[0] for column in cursor.fetchall()
             }
+            if "is_active" not in availability_columns:
+                cursor.execute(
+                    "ALTER TABLE availability_patterns "
+                    "ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+                executed_statements += 1
             if "doctor_id" not in availability_columns:
                 cursor.execute(
                     "ALTER TABLE availability_patterns ADD COLUMN doctor_id INT NULL"
@@ -663,6 +645,16 @@ def lambda_handler(event, context):
                     REFERENCES doctor_consulting_types(consultation_type_id, doctor_id)
                     """
                 )
+
+            cursor.execute("SHOW COLUMNS FROM blackout_dates")
+            blackout_columns = {
+                column[0] for column in cursor.fetchall()
+            }
+            if "is_active" in blackout_columns:
+                cursor.execute(
+                    "ALTER TABLE blackout_dates DROP COLUMN is_active"
+                )
+                executed_statements += 1
 
             if "doctor_id" in consultation_columns:
                 cursor.execute(

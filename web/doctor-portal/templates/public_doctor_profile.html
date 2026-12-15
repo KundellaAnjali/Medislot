@@ -6,12 +6,26 @@
   <title>MediSlot | Doctor profile</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body class="patient-page">
-  <header class="patient-topbar">
-    <a class="wordmark" href="{{ url_for('patient_dashboard') }}">MediSlot<span>.</span></a>
-    <button class="button secondary" type="button" data-history-back data-fallback="{{ url_for('patient_dashboard') }}">Previous page</button>
-  </header>
-  <main class="patient-content">
+<body class="patient-page patient-dashboard-page">
+  <aside class="patient-sidebar">
+    <a class="sidebar-brand" href="{{ url_for('patient_dashboard') }}">MediSlot<span>.</span></a>
+    <p class="sidebar-caption">PATIENT PORTAL</p>
+    <nav class="patient-sidebar-nav" aria-label="Patient navigation">
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard') }}"><span aria-hidden="true">&#9638;</span>Dashboard</a>
+      <a class="patient-sidebar-link is-active" href="{{ url_for('patient_dashboard', view='doctor-search-view') }}" aria-current="page"><span aria-hidden="true">&#9906;</span>Search doctors</a>
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-appointments-view') }}"><span aria-hidden="true">&#9776;</span>Appointments</a>
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-waitlists-view') }}"><span aria-hidden="true">&#9829;</span>Waitlists</a>
+    </nav>
+    <div class="patient-sidebar-bottom">
+      <a class="patient-sidebar-link" href="{{ url_for('patient_dashboard', view='patient-profile-view') }}"><span aria-hidden="true">&#9679;</span>Profile</a>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button class="patient-sidebar-link logout-link" type="submit"><span aria-hidden="true">&#8618;</span>Logout</button>
+      </form>
+    </div>
+  </aside>
+  <main class="patient-content patient-main">
+    <div class="patient-main-content">
+    <a class="button secondary availability-back-link" href="{{ url_for('patient_dashboard', view='doctor-search-view') }}">Back to doctor search</a>
     {% if profile %}
       <p class="eyebrow">Doctor profile</p>
       <div class="public-doctor-heading">
@@ -54,19 +68,7 @@
         <p class="public-doctor-empty">{{ error_message or 'Doctor profile not found.' }}</p>
       </section>
     {% endif %}
+    </div>
   </main>
-  <script>
-    document.querySelectorAll('[data-history-back]').forEach(button => button.addEventListener('click', () => {
-      try {
-        if (document.referrer && new URL(document.referrer).origin === window.location.origin) {
-          window.history.back();
-          return;
-        }
-      } catch (error) {
-        console.error('Could not navigate to the previous page.', error);
-      }
-      window.location.assign(button.dataset.fallback);
-    }));
-  </script>
 </body>
 </html>

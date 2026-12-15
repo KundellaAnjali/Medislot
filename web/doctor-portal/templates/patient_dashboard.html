@@ -13,8 +13,9 @@
     <p class="sidebar-caption">PATIENT PORTAL</p>
     <nav class="patient-sidebar-nav" aria-label="Patient navigation">
       <button class="patient-sidebar-link is-active" type="button" data-patient-view-target="patient-dashboard-view" aria-current="page"><span aria-hidden="true">&#9638;</span>Dashboard</button>
-      <button class="patient-sidebar-link" type="button" data-patient-view-target="doctor-search-view"><span aria-hidden="true">&#9906;</span>Doctors search</button>
+      <button class="patient-sidebar-link" type="button" data-patient-view-target="doctor-search-view"><span aria-hidden="true">&#9906;</span>Search doctors</button>
       <button class="patient-sidebar-link" type="button" data-patient-view-target="patient-appointments-view"><span aria-hidden="true">&#9776;</span>Appointments</button>
+      <button class="patient-sidebar-link" type="button" data-patient-view-target="patient-waitlists-view"><span aria-hidden="true">&#9829;</span>Waitlists</button>
     </nav>
     <div class="patient-sidebar-bottom">
       <button class="patient-sidebar-link" type="button" data-patient-view-target="patient-profile-view"><span aria-hidden="true">&#9679;</span>Profile</button>
@@ -39,9 +40,7 @@
       <section class="patient-dashboard-view" id="patient-dashboard-view" data-patient-view>
         <section class="doctor-welcome patient-welcome">
           <div class="doctor-welcome-copy">
-            <p class="eyebrow">Your patient portal</p>
             <h1>Welcome{{ ', ' ~ profile.get('first_name')|title if profile and profile.get('first_name') else '' }}.</h1>
-            <p>Find trusted care, manage your appointments and keep your health details up to date.</p>
           </div>
           <div class="doctor-welcome-actions">
             <span class="doctor-date-chip"><span aria-hidden="true">&#9719;</span>{{ today_display_date }}</span>
@@ -52,7 +51,7 @@
         </section>
         {% set active_bookings = namespace(count=0) %}
         {% for appointment in appointments %}
-          {% if appointment.status == 'BOOKED' and appointment.appointment_status == 'CONFIRMED' %}
+          {% if appointment.status == 'BOOKED' %}
             {% set active_bookings.count = active_bookings.count + 1 %}
           {% endif %}
         {% endfor %}
@@ -68,7 +67,6 @@
           </button>
         </div>
         <section class="dashboard-panel patient-overview-panel">
-          <div class="panel-heading"><div><p class="eyebrow">Your care</p><h2>Stay on top of your health</h2></div></div>
           <div class="patient-quick-actions">
             <button class="patient-quick-action" type="button" data-patient-go-view="doctor-search-view"><span class="patient-quick-icon" aria-hidden="true">&#9906;</span><span><strong>Find a doctor</strong><small>Search by name, specialty or location</small></span><span class="patient-action-arrow" aria-hidden="true">&#8594;</span></button>
             <button class="patient-quick-action" type="button" data-patient-go-view="patient-appointments-view"><span class="patient-quick-icon" aria-hidden="true">&#9776;</span><span><strong>Manage appointments</strong><small>Review your bookings and cancellations</small></span><span class="patient-action-arrow" aria-hidden="true">&#8594;</span></button>
@@ -79,7 +77,7 @@
 
       <section class="patient-dashboard-view" id="patient-appointments-view" data-patient-view hidden>
         <section class="view-heading patient-view-heading">
-          <div><p class="eyebrow">Your care</p><h1>Appointments</h1><p class="view-subtitle">Review your booking details and manage upcoming visits.</p></div>
+          <div><h1>Appointments</h1><p class="view-subtitle">Review your booking details and manage upcoming visits.</p></div>
           <button class="button primary" type="button" data-patient-go-view="doctor-search-view">Book an appointment</button>
         </section>
         <section class="patient-appointments dashboard-panel" id="my-appointments">
@@ -105,18 +103,18 @@
             <option value="no_show">Not visited</option>
             <option value="completed">Completed</option>
           </select>
-          <button class="button secondary" type="button" id="clear-appointment-filters">Clear filters</button>
+          <button class="button secondary" type="button" id="clear-appointment-filters">Clear search</button>
         </div>
         <p class="schedule-filter-count" id="patient-appointment-count" aria-live="polite"></p>
         <div class="patient-appointment-list">
           {% for appointment in appointments %}
-            {% set active = appointment.status == 'BOOKED' and appointment.appointment_status == 'CONFIRMED' %}
+            {% set active = appointment.status == 'BOOKED' %}
             {% set upcoming_active = active and not appointment.is_past %}
-            {% set is_cancelled = appointment.status in ['CANCELLED', 'CANCELED'] or appointment.appointment_status in ['CANCELLED', 'CANCELED'] %}
-            {% set is_no_show = appointment.status == 'NO_SHOW' or appointment.appointment_status == 'NO_SHOW' %}
-            {% set is_completed = appointment.status == 'COMPLETED' or appointment.appointment_status == 'COMPLETED' %}
+            {% set is_cancelled = appointment.status in ['CANCELLED', 'CANCELED'] %}
+            {% set is_no_show = appointment.status == 'NO_SHOW' %}
+            {% set is_completed = appointment.status == 'COMPLETED' %}
             {% set status_key = 'cancelled' if is_cancelled else 'no_show' if is_no_show else 'completed' if is_completed else 'booked' if active else 'hidden' %}
-            {% set appointment_status = 'Cancelled' if is_cancelled else 'Not visited' if is_no_show else 'Completed' if is_completed else 'Booked' %}
+            {% set appointment_status = ('Cancelled by doctor' if appointment.cancelled_by == 'DOCTOR' else 'Cancelled by patient' if appointment.cancelled_by == 'PATIENT' else 'Cancelled') if is_cancelled else 'Not visited' if is_no_show else 'Completed' if is_completed else 'Booked' %}
             {% set appointment_badge = 'status-cancelled' if is_cancelled else 'status-no-show' if is_no_show else 'status-completed' if is_completed else 'status-booked' %}
             {% if status_key != 'hidden' %}
             <article class="patient-appointment-card" data-appointment-status="{{ status_key }}" data-appointment-search="{{ appointment.doctor_name }} {{ appointment.doctor_id }} {{ appointment.appointment_id }}">
@@ -125,8 +123,8 @@
                   <div><span class="schedule-field-label">Booking reference</span><h3>#{{ appointment.appointment_id }}</h3></div>
                   <span class="status-badge {{ appointment_badge }}">{{ appointment_status }}</span>
                 </div>
-                <p><strong>Doctor</strong><a href="{{ url_for('public_doctor_profile', doctor_id=appointment.doctor_id) }}">View Dr. {{ appointment.doctor_name }} profile</a></p>
-                <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ appointment.slot_start_time }}" data-utc-time="{{ appointment.slot_start_time }}">{{ appointment.slot_start_time }}</time></p>
+                <p><strong>Doctor</strong><button class="patient-doctor-profile-button" type="button" data-open-doctor-profile data-profile-url="{{ url_for('patient_doctor_profile_details', doctor_id=appointment.doctor_id) }}">View Dr. {{ appointment.doctor_name }} profile</button></p>
+                <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ appointment.slot_start_time }}" data-india-datetime="{{ appointment.slot_start_time }}">{{ appointment.slot_start_time }}</time></p>
                 <p><strong>Consultation type</strong><span>{{ appointment.consultation_type or 'Not available' }}</span></p>
                 <p><strong>Duration</strong><span>{% if appointment.duration_minutes is not none %}{{ appointment.duration_minutes }} minutes{% else %}Not available{% endif %}</span></p>
                 <p><strong>Payment</strong><button class="button secondary payment-details-button" type="button"
@@ -140,6 +138,7 @@
                   data-refund-reference="{{ appointment.refund_transaction_id or '' }}">View Payment Details</button></p>
               </div>
               {% if upcoming_active %}
+                <a class="button secondary" href="{{ url_for('patient_doctor_availability', doctor_id=appointment.doctor_id, reschedule_appointment_id=appointment.appointment_id) }}">Reschedule</a>
                 <form method="post" action="{{ url_for('cancel_patient_appointment', appointment_id=appointment.appointment_id) }}" class="patient-cancel-form" data-patient-cancel-form data-appointment-id="{{ appointment.appointment_id }}" data-doctor-name="Dr. {{ appointment.doctor_name }}" data-appointment-time="{{ appointment.slot_start_time }}">
                   <button class="button secondary danger-text" type="button" data-open-cancel-dialog>Cancel appointment</button>
                 </form>
@@ -165,6 +164,71 @@
         </section>
       </section>
 
+      <section class="patient-dashboard-view" id="patient-waitlists-view" data-patient-view hidden>
+        <section class="view-heading patient-view-heading">
+          <div><p class="eyebrow">Stay in line for care</p><h1>Waitlists &amp; offers</h1><p class="view-subtitle">Track full appointment slots and accept time-limited offers.</p></div>
+          <button class="button secondary" type="button" data-refresh-waitlists>Refresh</button>
+        </section>
+        {% if waitlists_error %}
+          <p class="notice error" role="alert">Your waitlists and offers could not be loaded.</p>
+        {% endif %}
+        <section class="dashboard-panel patient-waitlist-panel">
+          <div class="patient-profile-heading"><div><p class="eyebrow">Time-sensitive</p><h2>Pending offers</h2></div><span class="count-label">{{ (patient_waitlist_offers|default([]))|selectattr('status', 'equalto', 'ACTIVE')|list|length }} active</span></div>
+          {% set active_offers = (patient_waitlist_offers|default([]))|selectattr('status', 'equalto', 'ACTIVE')|list %}
+          {% if active_offers %}
+            <div class="patient-appointment-list">
+              {% for offer in active_offers %}
+                <article class="patient-appointment-card">
+                  <div class="patient-appointment-details">
+                    <div class="appointment-card-heading"><div><span class="schedule-field-label">Offer expires</span><h3><time data-offer-expiry="{{ offer.expires_at }}">{{ offer.expires_at }}</time></h3></div><span class="status-badge status-booked">Action required</span></div>
+                    <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ offer.slot_start_time }}" data-india-datetime="{{ offer.slot_start_time }}">{{ offer.slot_start_time }}</time></p>
+                    <p><strong>Consultation</strong><span>{{ offer.consultation_type_id }}</span></p>
+                  </div>
+                  <form method="post" action="{{ url_for('accept_patient_waitlist_offer', offer_id=offer.offer_id) }}">
+                    <button class="button primary" type="submit">Accept offer</button>
+                  </form>
+                </article>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="schedule-empty-state patient-empty-state"><span class="schedule-empty-icon" aria-hidden="true">&#9829;</span><h2>No offers waiting</h2><p>When a seat opens for a slot on your waitlist, an offer will appear here.</p></div>
+          {% endif %}
+        </section>
+        <section class="dashboard-panel patient-waitlist-panel">
+          <div class="patient-profile-heading"><div><p class="eyebrow">Your queue</p><h2>Active waitlists</h2></div><span class="count-label">{{ (patient_waitlists|default([]))|length }} entries</span></div>
+          {% if patient_waitlists %}
+            <div class="patient-appointment-list">
+              {% for waitlist in patient_waitlists %}
+                <article class="patient-appointment-card">
+                  <div class="patient-appointment-details">
+                    <div class="appointment-card-heading"><div><span class="schedule-field-label">Joined</span><h3>{{ waitlist.joined_at[:10] }}</h3></div><span class="status-badge {{ 'status-booked' if waitlist.status == 'OFFERED' else 'status-pending' }}">{{ waitlist.status|title }}</span></div>
+                    <p><strong>Doctor</strong><span class="waitlist-doctor-details">
+                      <button class="patient-doctor-profile-button waitlist-doctor-tooltip-trigger" type="button" aria-describedby="waitlist-doctor-tooltip-{{ waitlist.waitlist_id }}">Dr. {{ waitlist.doctor_name or 'Not available' }}</button>
+                      <span class="waitlist-doctor-tooltip" id="waitlist-doctor-tooltip-{{ waitlist.waitlist_id }}" role="tooltip">
+                        <strong>Dr. {{ waitlist.doctor_name or 'Not available' }}</strong>
+                        <span>Doctor ID: {{ waitlist.doctor_id }}</span>
+                        <span>Specialization: {{ waitlist.specialization or 'Not available' }}</span>
+                        <span>Hospital: {{ waitlist.hospital or 'Not available' }}</span>
+                      </span>
+                    </span></p>
+                    <p><strong>Date and time</strong><time class="patient-appointment-time" datetime="{{ waitlist.slot_start_time }}" data-india-datetime="{{ waitlist.slot_start_time }}">{{ waitlist.slot_start_time }}</time></p>
+                    <p><strong>Consultation</strong><span>{{ waitlist.consultation_type or 'Not available' }}</span></p>
+                    <p><strong>Fee</strong><span>{% if waitlist.fee is not none %}INR {{ '%.2f'|format(waitlist.fee|float) }}{% else %}Not available{% endif %}</span></p>
+                  </div>
+                  {% if waitlist.status == 'WAITING' %}
+                    <form method="post" action="{{ url_for('leave_patient_waitlist', waitlist_id=waitlist.waitlist_id) }}" data-confirm-message="Leave this appointment waitlist?">
+                      <button class="button secondary danger-text" type="submit">Leave waitlist</button>
+                    </form>
+                  {% endif %}
+                </article>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="schedule-empty-state patient-empty-state"><span class="schedule-empty-icon" aria-hidden="true">&#9776;</span><h2>No active waitlists</h2><p>Join the queue for a full slot from the doctor’s availability page.</p></div>
+          {% endif %}
+        </section>
+      </section>
+
       <dialog class="schedule-dialog payment-details-dialog" id="payment-details-dialog" aria-labelledby="payment-details-title">
         <div class="schedule-dialog-header">
           <div><p class="eyebrow">Appointment billing</p><h2 id="payment-details-title">Payment details</h2></div>
@@ -180,6 +244,32 @@
           <div id="payment-refund-reference-row" hidden><dt>Refund reference</dt><dd id="payment-detail-refund-reference"></dd></div>
         </dl>
         <div class="schedule-dialog-actions"><button class="button secondary" type="button" data-close-payment-details>Close</button></div>
+      </dialog>
+
+      <dialog class="schedule-dialog payment-details-dialog doctor-profile-details-dialog" id="doctor-profile-details-dialog" aria-labelledby="doctor-profile-details-title">
+        <div class="schedule-dialog-header">
+          <div><p class="eyebrow">Doctor information</p><h2 id="doctor-profile-details-title">Doctor profile</h2></div>
+          <button class="icon-button" type="button" data-close-doctor-profile aria-label="Close doctor profile">&times;</button>
+        </div>
+        <p id="doctor-profile-details-message" role="status">Loading doctor profile...</p>
+        <div id="doctor-profile-details-content" hidden>
+          <section class="doctor-profile-dialog-section">
+            <h3>Personal and professional details</h3>
+            <dl class="appointment-detail-list">
+              <div><dt>Name</dt><dd id="doctor-profile-name"></dd></div>
+              <div><dt>Specialization</dt><dd id="doctor-profile-specialization"></dd></div>
+              <div><dt>Qualifications</dt><dd id="doctor-profile-qualifications"></dd></div>
+              <div><dt>Languages</dt><dd id="doctor-profile-languages"></dd></div>
+              <div><dt>Hospital</dt><dd id="doctor-profile-hospital"></dd></div>
+              <div><dt>City</dt><dd id="doctor-profile-city"></dd></div>
+            </dl>
+          </section>
+          <section class="doctor-profile-dialog-section">
+            <h3>Consultation details</h3>
+            <div class="doctor-profile-dialog-consultations" id="doctor-profile-consultations"></div>
+          </section>
+        </div>
+        <div class="schedule-dialog-actions"><button class="button secondary" type="button" data-close-doctor-profile>Close</button></div>
       </dialog>
 
       <section class="patient-dashboard-view" id="doctor-search-view" data-patient-view hidden>
@@ -204,7 +294,7 @@
             </label>
             <input type="hidden" name="limit" value="{{ doctor_search.pagination.limit if doctor_search else 10 }}">
             <button class="button primary" type="submit">Search doctors</button>
-            <a class="button secondary" href="{{ url_for('patient_doctor_search') }}">Clear filters</a>
+            <a class="button secondary" href="{{ url_for('patient_doctor_search') }}">Clear search</a>
           </form>
 
           {% if doctor_search %}
@@ -312,6 +402,40 @@
           </div>
         {% endif %}
       </form>
+        </section>
+        <section class="dashboard-panel patient-profile" aria-labelledby="patient-email-notifications-title">
+          <div class="patient-profile-heading">
+            <div>
+              <p class="eyebrow">Appointment updates</p>
+              <h2 id="patient-email-notifications-title">Email notifications</h2>
+            </div>
+            {% if email_notification_preferences and email_notification_preferences.get('enabled') %}
+              <span class="status-pill"><span></span>Enabled</span>
+            {% elif email_notification_preferences and email_notification_preferences.get('status') == 'PENDING_CONFIRMATION' %}
+              <span class="status-pill pending"><span></span>Confirmation pending</span>
+            {% elif email_notification_preferences and email_notification_preferences.get('status') == 'UNAVAILABLE' %}
+              <span class="status-pill pending"><span></span>Unavailable</span>
+            {% else %}
+              <span class="status-pill pending"><span></span>Disabled</span>
+            {% endif %}
+          </div>
+          <p>
+            Appointment notifications will be sent only to your account email:
+            <strong>{{ email_notification_preferences.get('email') if email_notification_preferences else (profile.get('email') if profile else '') }}</strong>.
+            Confirm the SNS email before delivery starts.
+          </p>
+          {% if email_notification_preferences and email_notification_preferences.get('status') == 'UNAVAILABLE' %}
+            <p class="notice error" role="alert">Email notification settings are temporarily unavailable.</p>
+          {% elif email_notification_preferences and email_notification_preferences.get('status') == 'PENDING_CONFIRMATION' %}
+            <p class="notice" role="status">Open the SNS subscription confirmation email and confirm it. Only notifications for your patient account will be delivered.</p>
+          {% else %}
+            <form method="post" action="{{ url_for('update_patient_email_notifications') }}">
+              <input type="hidden" name="enabled" value="{{ 'false' if email_notification_preferences and email_notification_preferences.get('enabled') else 'true' }}">
+              <button class="button {{ 'secondary' if email_notification_preferences and email_notification_preferences.get('enabled') else 'primary' }}" type="submit">
+                {{ 'Turn off email notifications' if email_notification_preferences and email_notification_preferences.get('enabled') else 'Enable email notifications' }}
+              </button>
+            </form>
+          {% endif %}
         </section>
       </section>
     </div>
@@ -424,26 +548,51 @@
       filterPatientAppointments();
     });
     filterPatientAppointments();
-    document.querySelectorAll('[data-utc-time]').forEach(element => {
-      const value = element.dataset.utcTime;
-      const parsed = new Date(value.endsWith('Z') ? value : `${value.replace(' ', 'T')}Z`);
+    const parseIndiaDateTime = value => new Date(
+      /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+        ? value
+        : `${value.replace(' ', 'T')}+05:30`
+    );
+    document.querySelectorAll('[data-india-datetime]').forEach(element => {
+      const value = element.dataset.indiaDatetime;
+      const parsed = parseIndiaDateTime(value);
       if (!Number.isNaN(parsed.getTime())) {
         element.textContent = new Intl.DateTimeFormat('en-GB', {
           day: '2-digit', month: 'short', year: 'numeric',
-          hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-        }).format(parsed);
+          hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+        }).format(parsed) + ' IST';
       }
     });
+    let nextOfferExpiry = Infinity;
+    document.querySelectorAll('[data-offer-expiry]').forEach(element => {
+      const parsed = new Date(Number(element.dataset.offerExpiry) * 1000);
+      if (!Number.isNaN(parsed.getTime())) {
+        element.textContent = new Intl.DateTimeFormat('en-GB', {
+          day: '2-digit', month: 'short', year: 'numeric',
+          hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+        }).format(parsed) + ' IST';
+        if (parsed.getTime() > Date.now()) {
+          nextOfferExpiry = Math.min(nextOfferExpiry, parsed.getTime());
+        }
+      }
+    });
+    if (Number.isFinite(nextOfferExpiry)) {
+      window.setTimeout(
+        () => window.location.reload(),
+        nextOfferExpiry - Date.now() + 1000
+      );
+    }
+    document.querySelector('[data-refresh-waitlists]')?.addEventListener('click', () => window.location.reload());
 
     const patientCancelDialog = document.getElementById('patient-cancel-dialog');
     let patientCancelForm = null;
     const formatAppointmentDateTime = value => {
-      const parsed = new Date(value.endsWith('Z') ? value : `${value.replace(' ', 'T')}Z`);
+      const parsed = parseIndiaDateTime(value);
       if (Number.isNaN(parsed.getTime())) return value;
       return new Intl.DateTimeFormat('en-GB', {
         day: '2-digit', month: 'short', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-      }).format(parsed);
+        hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+      }).format(parsed) + ' IST';
     };
     document.querySelectorAll('[data-open-cancel-dialog]').forEach(button => button.addEventListener('click', () => {
       patientCancelForm = button.closest('[data-patient-cancel-form]');
@@ -478,6 +627,74 @@
     }));
     document.querySelectorAll('[data-close-payment-details]').forEach(button => button.addEventListener('click', () => {
       paymentDetailsDialog.close();
+    }));
+
+    const doctorProfileDialog = document.getElementById('doctor-profile-details-dialog');
+    const doctorProfileMessage = document.getElementById('doctor-profile-details-message');
+    const doctorProfileContent = document.getElementById('doctor-profile-details-content');
+    const doctorProfileValue = value => value === null || value === undefined || value === ''
+      ? 'Not listed'
+      : String(value);
+    document.querySelectorAll('[data-open-doctor-profile]').forEach(button => button.addEventListener('click', async () => {
+      doctorProfileContent.hidden = true;
+      doctorProfileMessage.hidden = false;
+      doctorProfileMessage.textContent = 'Loading doctor profile...';
+      doctorProfileDialog.showModal();
+      try {
+        const response = await fetch(button.dataset.profileUrl, {
+          headers: { Accept: 'application/json' }
+        });
+        const result = await response.json();
+        if (!response.ok || !result.profile) {
+          throw new Error(result.message || 'Doctor profile could not be loaded.');
+        }
+        const profile = result.profile;
+        const setDoctorProfileValue = (id, value) => {
+          document.getElementById(id).textContent = doctorProfileValue(value);
+        };
+        setDoctorProfileValue('doctor-profile-name', profile.doctor_name);
+        setDoctorProfileValue('doctor-profile-specialization', profile.specialization);
+        setDoctorProfileValue('doctor-profile-qualifications', profile.qualifications);
+        setDoctorProfileValue('doctor-profile-languages', profile.languages);
+        setDoctorProfileValue('doctor-profile-hospital', profile.hospital);
+        setDoctorProfileValue('doctor-profile-city', profile.city);
+
+        const consultations = document.getElementById('doctor-profile-consultations');
+        consultations.replaceChildren();
+        (Array.isArray(profile.consultation_details) ? profile.consultation_details : []).forEach(consultation => {
+          const card = document.createElement('article');
+          const title = document.createElement('h4');
+          title.textContent = doctorProfileValue(consultation.consultation_type);
+          card.className = 'doctor-profile-consultation-card';
+          card.append(title);
+          [
+            ['Duration', consultation.duration === null || consultation.duration === undefined ? 'Not listed' : `${consultation.duration} minutes`],
+            ['Capacity', consultation.capacity],
+            ['Fee', consultation.fee === null || consultation.fee === undefined ? 'Not listed' : `₹${consultation.fee}`]
+          ].forEach(([label, value]) => {
+            const detail = document.createElement('p');
+            const name = document.createElement('strong');
+            name.textContent = `${label}: `;
+            detail.append(name, document.createTextNode(doctorProfileValue(value)));
+            card.append(detail);
+          });
+          consultations.append(card);
+        });
+        if (!consultations.childElementCount) {
+          const empty = document.createElement('p');
+          empty.textContent = 'No consultation details are available.';
+          consultations.append(empty);
+        }
+        doctorProfileMessage.hidden = true;
+        doctorProfileContent.hidden = false;
+      } catch (error) {
+        doctorProfileMessage.textContent = error instanceof Error
+          ? error.message
+          : 'Doctor profile could not be loaded.';
+      }
+    }));
+    document.querySelectorAll('[data-close-doctor-profile]').forEach(button => button.addEventListener('click', () => {
+      doctorProfileDialog.close();
     }));
   </script>
 </body>

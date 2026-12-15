@@ -1,6 +1,7 @@
 import hashlib
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from time import perf_counter
+from zoneinfo import ZoneInfo
 
 from botocore.exceptions import ClientError
 
@@ -24,6 +25,7 @@ slots_table = dynamodb.Table(SLOT_TABLE_NAME)
 
 parameter_cache = {}
 METRIC_NAMESPACE = "MediSlot/Doctor"
+INDIA_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def publish_metric(metric_name, value, unit="Count"):
@@ -77,12 +79,8 @@ def parse_sql_time(value):
     return (datetime.min + timedelta(seconds=seconds)).time()
 
 
-def utc_iso(value):
-    return value.astimezone(
-        timezone.utc
-    ).isoformat(
-        timespec="seconds"
-    ).replace("+00:00", "Z")
+def india_iso(value):
+    return value.replace(tzinfo=INDIA_TIMEZONE).isoformat(timespec="seconds")
 
 
 def weekday_name(value):
@@ -174,13 +172,13 @@ def materialize_for_doctor_day(
         availability_start = datetime.combine(
             local_day,
             start_time,
-            tzinfo=timezone.utc
+            tzinfo=INDIA_TIMEZONE
         )
 
         availability_end = datetime.combine(
             local_day,
             end_time,
-            tzinfo=timezone.utc
+            tzinfo=INDIA_TIMEZONE
         )
 
         slot_local = availability_start
@@ -194,27 +192,14 @@ def materialize_for_doctor_day(
             is_blackout = False
 
             for blackout in blackout_rows:
-
-                blackout_start = blackout["start_datetime"].replace(
-                    tzinfo=timezone.utc
-                )
-
-                blackout_end = blackout["end_datetime"].replace(
-                    tzinfo=timezone.utc
-                )
-
-                # Overlap condition
-                if (
-                    slot_local < blackout_end
-                    and slot_end > blackout_start
-                ):
+                if blackout["start_date"] <= local_day <= blackout["end_date"]:
                     is_blackout = True
                     break
 
-            start_iso = utc_iso(slot_local)
+            start_iso = india_iso(slot_local)
             if not is_blackout:
 
-                end_iso = utc_iso(slot_end)
+                end_iso = india_iso(slot_end)
 
                 slot_id = build_slot_id(
                     doctor["doctor_id"],
@@ -258,7 +243,8 @@ def materialize_for_doctor_day(
                             UpdateExpression="SET #status = :active",
                             ConditionExpression=(
                                 "attribute_exists(slot_start_time) "
-                                "AND #status = :blocked"
+                                "AND #status = :blocked "
+                                "AND attribute_not_exists(doctor_cancelled)"
                             ),
                             ExpressionAttributeNames={"#status": "status"},
                             ExpressionAttributeValues={
@@ -306,6 +292,7 @@ def materialize_handler(event, context):
                 JOIN availability_patterns ap
                   ON ap.consultation_type_id = ct.consultation_type_id
                  AND ap.doctor_id = d.doctor_id
+                 AND ap.is_active = TRUE
                 JOIN users u ON u.user_id = d.user_id AND u.is_active = TRUE
                 ORDER BY d.doctor_id, ct.consultation_type_id
                 """
@@ -314,7 +301,10 @@ def materialize_handler(event, context):
             cursor.execute("SELECT doctor_id FROM doctors")
             doctors = cursor.fetchall()
             cursor.execute(
-                "SELECT doctor_id, start_datetime, end_datetime FROM blackout_dates"
+                """
+                SELECT doctor_id, start_date, end_date
+                FROM blackout_dates
+                """
             )
             blackout_rows = cursor.fetchall()
 
@@ -340,7 +330,7 @@ def materialize_handler(event, context):
             start_day = (
                 requested_start_date
                 if requested_start_date
-                else datetime.now(timezone.utc).date()
+                else datetime.now(INDIA_TIMEZONE).date()
             )
             days = (
                 (requested_end_date - requested_start_date).days + 1
