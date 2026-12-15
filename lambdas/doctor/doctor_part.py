@@ -475,6 +475,25 @@ def slots_for_availability_pattern(
     return matching_slots
 
 
+def slots_for_consultation_type(doctor_id, consultation_id):
+    query_args = {
+        "KeyConditionExpression": Key("doctor_id").eq(doctor_id),
+    }
+    matching_slots = []
+    while True:
+        result = slots_table.query(**query_args)
+        matching_slots.extend(
+            slot
+            for slot in result.get("Items", [])
+            if int(slot.get("consultation_type_id", -1)) == consultation_id
+        )
+        last_key = result.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        query_args["ExclusiveStartKey"] = last_key
+    return matching_slots
+
+
 def retire_availability_slots(doctor_id, slots):
     retired_slots = []
     try:
@@ -547,22 +566,6 @@ def consultation_type_has_slots(doctor_id, consultation_id):
         query_args["ExclusiveStartKey"] = last_key
 
 
-def delete_unused_consultation_type(cursor, consultation_id):
-    cursor.execute(
-        "SELECT 1 FROM doctor_consulting_types WHERE consultation_type_id = %s LIMIT 1",
-        (consultation_id,),
-    )
-    if cursor.fetchone():
-        return
-    cursor.execute(
-        "SELECT 1 FROM appointments WHERE consultation_type_id = %s LIMIT 1",
-        (consultation_id,),
-    )
-    if not cursor.fetchone():
-        cursor.execute(
-            "DELETE FROM consultation_types WHERE consultation_type_id = %s",
-            (consultation_id,),
-        )
 def delete_slots_for_blackout(doctor_id, start_utc, end_utc):
     query_args = {
         "KeyConditionExpression": Key("doctor_id").eq(doctor_id),
@@ -987,7 +990,7 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
             FROM doctor_consulting_types dct
             JOIN consultation_types ct
               ON ct.consultation_type_id = dct.consultation_type_id
-            WHERE dct.doctor_id = %s
+            WHERE dct.doctor_id = %s AND dct.is_active = TRUE
             ORDER BY ct.consultation_type_id
             """,
             (doctor_id,),
@@ -1020,7 +1023,9 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
                         FROM doctor_consulting_types dct
                         JOIN consultation_types ct
                             ON ct.consultation_type_id = dct.consultation_type_id
-                        WHERE dct.consultation_type_id = %s AND dct.doctor_id = %s
+                        WHERE dct.consultation_type_id = %s
+                          AND dct.doctor_id = %s
+                          AND dct.is_active = TRUE
             """,
             (consultation_id, doctor_id),
         )
@@ -1059,43 +1064,89 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
                     UPDATE availability_patterns
                     SET consultation_type_id = %s
                     WHERE doctor_id = %s AND consultation_type_id = %s
+                      AND is_active = TRUE
                     """,
                     (target_id, doctor_id, consultation_id),
                 )
             if target_id != consultation_id:
                 cursor.execute(
-                    "DELETE FROM doctor_consulting_types "
-                    "WHERE consultation_type_id = %s AND doctor_id = %s",
+                    """
+                    UPDATE doctor_consulting_types
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                    """,
                     (consultation_id, doctor_id),
                 )
-                delete_unused_consultation_type(cursor, consultation_id)
             connection.commit()
             return response(200, {"message": "Consultation type updated"})
         if method == "DELETE":
-            cursor.execute(
-                "SELECT 1 FROM availability_patterns "
-                "WHERE consultation_type_id = %s AND doctor_id = %s LIMIT 1",
-                (consultation_id, doctor_id),
+            slots_to_remove = slots_for_consultation_type(
+                doctor_id, consultation_id
             )
-            has_availability = cursor.fetchone() is not None
-            has_slots = consultation_type_has_slots(doctor_id, consultation_id)
-            if has_availability or has_slots:
+            if any(
+                int(slot.get("booked_count", 0)) > 0
+                for slot in slots_to_remove
+            ):
                 raise ConflictError(
-                    "Remove this consultation type's availability and generated slots before deleting it."
+                    "This consultation type cannot be deactivated while "
+                    "appointments are booked in its slots."
                 )
-            cursor.execute(
-                "DELETE FROM doctor_consulting_types "
-                "WHERE consultation_type_id = %s AND doctor_id = %s",
-                (consultation_id, doctor_id),
+            retired_slots = retire_availability_slots(
+                doctor_id, slots_to_remove
             )
-            delete_unused_consultation_type(cursor, consultation_id)
-            connection.commit()
+            try:
+                cursor.execute(
+                    """
+                    UPDATE availability_patterns
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                      AND is_active = TRUE
+                    """,
+                    (consultation_id, doctor_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE doctor_consulting_types
+                    SET is_active = FALSE
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                    """,
+                    (consultation_id, doctor_id),
+                )
+                connection.commit()
+            except Exception:
+                restore_open_availability_slots(retired_slots)
+                raise
+
+            for slot in slots_to_remove:
+                key = {
+                    "doctor_id": doctor_id,
+                    "slot_start_time": slot["slot_start_time"],
+                }
+                try:
+                    slots_table.delete_item(
+                        Key=key,
+                        ConditionExpression="booked_count = :zero",
+                        ExpressionAttributeValues={":zero": 0},
+                    )
+                except ClientError as error:
+                    if error.response["Error"]["Code"] != (
+                        "ConditionalCheckFailedException"
+                    ):
+                        raise
+                    if slots_table.get_item(
+                        Key=key, ConsistentRead=True
+                    ).get("Item"):
+                        raise ConflictError(
+                            "Consultation type could not be deactivated because "
+                            "a slot changed while the update was being saved. "
+                            "Please reload and try again."
+                        ) from error
             logger.info(
-                "Consultation type %s deleted for doctor %s",
+                "Consultation type %s deactivated for doctor %s",
                 consultation_id,
                 doctor_id,
             )
-            return response(200, {"message": "Consultation type deleted"})
+            return response(200, {"message": "Consultation type deactivated"})
     raise LookupError("Consultation type endpoint not found")
 
 
@@ -1110,6 +1161,8 @@ def availability_route(connection, cursor, doctor_id, method, body):
                             ON dct.consultation_type_id = ap.consultation_type_id
                          AND dct.doctor_id = ap.doctor_id
                         WHERE ap.doctor_id = %s
+                          AND ap.is_active = TRUE
+                          AND dct.is_active = TRUE
             ORDER BY ap.day_of_week, ap.start_time
             """,
             (doctor_id,),
@@ -1167,7 +1220,7 @@ def availability_route(connection, cursor, doctor_id, method, body):
         """
         SELECT pattern_id, consultation_type_id, day_of_week, start_time, end_time
         FROM availability_patterns
-        WHERE doctor_id = %s
+        WHERE doctor_id = %s AND is_active = TRUE
         """,
         (doctor_id,),
     )
@@ -1218,7 +1271,11 @@ def availability_route(connection, cursor, doctor_id, method, body):
             )
             if value not in requested_patterns:
                 cursor.execute(
-                    "DELETE FROM availability_patterns WHERE pattern_id = %s",
+                    """
+                    UPDATE availability_patterns
+                    SET is_active = FALSE
+                    WHERE pattern_id = %s
+                    """,
                     (pattern["pattern_id"],),
                 )
 
@@ -1318,7 +1375,9 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
         cursor.execute(
             """
             SELECT blackout_id, start_date, end_date
-            FROM blackout_dates WHERE doctor_id = %s ORDER BY start_date
+            FROM blackout_dates
+            WHERE doctor_id = %s AND is_active = TRUE
+            ORDER BY start_date
             """,
             (doctor_id,),
         )
@@ -1388,6 +1447,7 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
             FROM blackout_dates
             WHERE blackout_id = %s
             AND doctor_id = %s
+            AND is_active = TRUE
             """,
             (blackout_id, doctor_id),
         )
@@ -1401,7 +1461,11 @@ def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):
         last_affected_day = removed_blackout["end_date"]
 
         cursor.execute(
-            "DELETE FROM blackout_dates WHERE blackout_id = %s AND doctor_id = %s",
+            """
+            UPDATE blackout_dates
+            SET is_active = FALSE
+            WHERE blackout_id = %s AND doctor_id = %s
+            """,
             (blackout_id, doctor_id),
         )
 

@@ -203,6 +203,8 @@ CREATE TABLE IF NOT EXISTS availability_patterns (
 
     end_time TIME NOT NULL,
 
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -222,6 +224,8 @@ CREATE TABLE IF NOT EXISTS blackout_dates (
     start_date DATE NOT NULL,
 
     end_date DATE NOT NULL,
+
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
 
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 

@@ -292,6 +292,7 @@ def materialize_handler(event, context):
                 JOIN availability_patterns ap
                   ON ap.consultation_type_id = ct.consultation_type_id
                  AND ap.doctor_id = d.doctor_id
+                 AND ap.is_active = TRUE
                 JOIN users u ON u.user_id = d.user_id AND u.is_active = TRUE
                 ORDER BY d.doctor_id, ct.consultation_type_id
                 """
@@ -300,7 +301,11 @@ def materialize_handler(event, context):
             cursor.execute("SELECT doctor_id FROM doctors")
             doctors = cursor.fetchall()
             cursor.execute(
-                "SELECT doctor_id, start_date, end_date FROM blackout_dates"
+                """
+                SELECT doctor_id, start_date, end_date
+                FROM blackout_dates
+                WHERE is_active = TRUE
+                """
             )
             blackout_rows = cursor.fetchall()
 

@@ -657,7 +657,7 @@ Resources:
           Type: SQS
           Properties:
             Queue: !GetAtt AppointmentNotificationsQueue.Arn
-            BatchSize: 10
+            BatchSize: 1
 
   FailedNotificationRetryFunction:
     Type: AWS::Serverless::Function
