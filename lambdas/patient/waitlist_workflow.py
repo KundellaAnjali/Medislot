@@ -218,6 +218,13 @@ def promote_slot(detail):
         )
         raise RuntimeError("The active waitlist offer lock has no offered entry.")
 
+    if int(slot.get("booked_count", 0)) >= int(slot.get("capacity", 0)):
+        return {
+            "success": True,
+            "offer_id": None,
+            "skipped": "NO_AVAILABLE_CAPACITY",
+        }
+
     queue = query_slot_waitlist(slot_id)
     for entry in queue:
         if entry.get("status") != "WAITING":

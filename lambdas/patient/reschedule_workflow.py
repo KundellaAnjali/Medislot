@@ -19,6 +19,7 @@ try:
         slot_key,
         utc_now,
     )
+    from .waitlist_priority import first_active_waitlist_entry
 except ImportError:
     from appointment_repository import get_connection
     from patient_workflow_common import (
@@ -31,6 +32,7 @@ except ImportError:
         slot_key,
         utc_now,
     )
+    from waitlist_priority import first_active_waitlist_entry
 
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,13 @@ dynamodb = boto3.resource("dynamodb")
 client = boto3.client("dynamodb")
 SLOTS_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
 IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
+WAITLIST_TABLE_NAME = os.environ.get("WAITLIST_TABLE_NAME")
 slots = dynamodb.Table(SLOTS_TABLE_NAME)
+waitlists = (
+    dynamodb.Table(WAITLIST_TABLE_NAME)
+    if WAITLIST_TABLE_NAME
+    else None
+)
 
 
 class RescheduleError(Exception):
@@ -138,8 +146,19 @@ def claim_target_slot(
     doctor_id, start_time, slot, *, appointment_id, operation_id
 ):
     booked = int(slot.get("booked_count", 0))
-    if booked >= int(slot.get("capacity", 0)):
+    capacity = int(slot.get("capacity", 0))
+    if booked >= capacity:
         raise RescheduleError("The target slot is fully booked.")
+    priority_entry = None
+    if capacity > 1:
+        if waitlists is None:
+            raise RuntimeError(
+                "Waitlist storage is not configured for reschedule validation."
+            )
+        if first_active_waitlist_entry(waitlists, slot["slot_id"]):
+            raise RescheduleError(
+                "This Health Camp slot is reserved for waitlisted patients."
+            )
     now = utc_now()
     marker = target_reservation_marker(appointment_id, operation_id)
     client.transact_write_items(

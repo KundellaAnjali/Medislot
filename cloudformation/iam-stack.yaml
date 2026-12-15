@@ -13,23 +13,6 @@ Parameters:
 
 Resources:
 
-  PortalStackRefactorDeploymentPolicy:
-    Type: AWS::IAM::Policy
-    Properties:
-      PolicyName: !Sub "${EnvironmentName}-portal-stack-refactor-deployment"
-      Roles:
-        - !Ref DeploymentRoleName
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Action:
-              - cloudformation:CreateStackRefactor
-              - cloudformation:DescribeStackRefactor
-              - cloudformation:ExecuteStackRefactor
-              - cloudformation:ListStackRefactorActions
-            Resource: "*"
-
   AppointmentNotificationQueueDeploymentPolicy:
     Type: AWS::IAM::Policy
     Properties:
@@ -45,19 +28,13 @@ Resources:
               - sqs:DeleteQueue
               - sqs:GetQueueAttributes
               - sqs:GetQueueUrl
-              - sqs:ListQueueTags
               - sqs:SetQueueAttributes
-              - sqs:TagQueue
-              - sqs:UntagQueue
             Resource: !Sub "arn:aws:sqs:${AWS::Region}:${AWS::AccountId}:${EnvironmentName}-appointment-notifications"
           - Effect: Allow
             Action:
               - states:CreateStateMachine
               - states:DeleteStateMachine
               - states:DescribeStateMachine
-              - states:ListTagsForResource
-              - states:TagResource
-              - states:UntagResource
               - states:UpdateStateMachine
             Resource: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${EnvironmentName}-appointment-reschedule"
           - Effect: Allow
@@ -99,7 +76,6 @@ Resources:
               - Effect: Allow
                 Action:
                   - ssm:GetParameter
-                  - ssm:GetParameters
                 Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/*"
 
               - Effect: Allow
@@ -144,7 +120,6 @@ Resources:
               - Effect: Allow
                 Action:
                   - ssm:GetParameter
-                  - ssm:GetParameters
                 Resource:
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/*"
                   
@@ -155,16 +130,16 @@ Resources:
 
               - Effect: Allow
                 Action:
-                  - dynamodb:GetItem
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
-                  - dynamodb:Query
-                  - dynamodb:Scan
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-user-sessions"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-user-sessions/index/RefreshTokenHashIndex"
-                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-user-sessions/index/*"
 
 
               - Effect: Allow
@@ -215,9 +190,12 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
-                  - dynamodb:Query
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-user-sessions"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-user-sessions/index/SessionJtiIndex"
 
               - Effect: Allow
@@ -263,19 +241,17 @@ Resources:
                   
               - Effect: Allow
                 Action:
-                  - dynamodb:PutItem
                   - dynamodb:Query
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
                   - dynamodb:GetItem
-                  - dynamodb:Scan
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-slots-v2"
 
               - Effect: Allow
                 Action:
                   - dynamodb:Query
-                  - dynamodb:BatchWriteItem
+                  - dynamodb:DeleteItem
                   - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
@@ -331,10 +307,13 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:Query
-                  - dynamodb:GetItem
-                  - dynamodb:UpdateItem
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-slots-v2"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
               - Effect: Allow
                 Action:
                   - cloudwatch:PutMetricData
@@ -381,15 +360,14 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
-                  - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
                   - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-idempotency-keys"
               - Effect: Allow
                 Action:
+                  - dynamodb:GetItem
                   - dynamodb:Query
-                  - dynamodb:BatchWriteItem
                   - dynamodb:DeleteItem
                   - dynamodb:TransactWriteItems
                 Resource:
@@ -397,6 +375,7 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:UpdateItem
+                  - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist-offers"
               - Effect: Allow
@@ -416,10 +395,10 @@ Resources:
                 Resource:
                   - !Sub "arn:aws:events:${AWS::Region}:${AWS::AccountId}:event-bus/default"
 
-  PatientMilestone6LambdaRole:
+  RescheduleWaitlistLambdaRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub "${EnvironmentName}-patient-milestone6-role"
+      RoleName: !Sub "${EnvironmentName}-reschedule-waitlist-role"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -431,7 +410,7 @@ Resources:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
         - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
       Policies:
-        - PolicyName: PatientMilestone6Access
+        - PolicyName: RescheduleWaitlistAccess
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -447,24 +426,54 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
-                  - dynamodb:PutItem
                   - dynamodb:UpdateItem
-                  - dynamodb:DeleteItem
-                  - dynamodb:Query
-                  - dynamodb:Scan
                   - dynamodb:TransactWriteItems
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-slots-v2"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:TransactWriteItems
+                Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-idempotency-keys"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:TransactWriteItems
+                Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
-                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist/index/*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist/index/PatientIdIndex"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Scan
+                  - dynamodb:TransactWriteItems
+                Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist-offers"
-                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist-offers/index/*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist-offers/index/PatientIdIndex"
               - Effect: Allow
                 Action:
                   - dynamodb:ConditionCheckItem
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-slots-v2"
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-waitlist"
               - Effect: Allow
                 Action:
                   - events:PutEvents
@@ -504,10 +513,13 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
-                  - dynamodb:Query
                 Resource:
                   - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-notifications"
-                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-notifications/index/*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EnvironmentName}-notifications/index/DeliveryStatusRetryAfterIndex"
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
@@ -516,7 +528,6 @@ Resources:
               - Effect: Allow
                 Action:
                   - ssm:GetParameter
-                  - ssm:GetParameters
                 Resource:
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${EnvironmentName}/rds-*"
               - Effect: Allow
@@ -656,10 +667,10 @@ Outputs:
     Export:
       Name: !Sub "${EnvironmentName}-AppointmentLambdaRoleArn"
 
-  PatientMilestone6LambdaRoleArn:
-    Value: !GetAtt PatientMilestone6LambdaRole.Arn
+  RescheduleWaitlistLambdaRoleArn:
+    Value: !GetAtt RescheduleWaitlistLambdaRole.Arn
     Export:
-      Name: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+      Name: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
 
   RescheduleStateMachineRoleArn:
     Value: !GetAtt RescheduleStateMachineRole.Arn

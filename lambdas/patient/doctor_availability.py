@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import boto3
 import pymysql
 from slot_queries import query_slots_in_range
+from waitlist_priority import first_active_waitlist_entry
 
 
 logger = logging.getLogger()
@@ -21,6 +22,7 @@ dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")
 ssm = boto3.client("ssm")
 slots_table = dynamodb.Table(os.environ["SLOTS_TABLE_NAME"])
+waitlists_table = dynamodb.Table(os.environ["WAITLIST_TABLE_NAME"])
 parameter_cache = {}
 
 
@@ -135,6 +137,12 @@ def get_slots(doctor_id, start_date, end_date):
             continue
         capacity = int(slot["capacity"])
         booked_count = int(slot.get("booked_count", 0))
+        waitlist_priority = (
+            capacity > 1
+            and booked_count < capacity
+            and first_active_waitlist_entry(waitlists_table, slot["slot_id"])
+            is not None
+        )
         slots.append(
             {
                 "slot_id": int(slot["slot_id"]),
@@ -144,8 +152,13 @@ def get_slots(doctor_id, start_date, end_date):
                 "end_time": india_iso(parse_india_datetime(slot["slot_end_time"])),
                 "capacity": capacity,
                 "booked_count": booked_count,
-                "available_seats": max(capacity - booked_count, 0),
-                "is_full": booked_count >= capacity,
+                "available_seats": (
+                    0
+                    if waitlist_priority
+                    else max(capacity - booked_count, 0)
+                ),
+                "is_full": booked_count >= capacity or waitlist_priority,
+                "waitlist_priority": waitlist_priority,
             }
         )
 

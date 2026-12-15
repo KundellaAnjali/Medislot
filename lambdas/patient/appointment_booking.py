@@ -17,9 +17,11 @@ try:
         AppointmentService,
         AppointmentServiceError,
     )
+    from .waitlist_priority import first_active_waitlist_entry
 except ImportError:
     from appointment_repository import AppointmentRepository
     from appointment_service import AppointmentService, AppointmentServiceError
+    from waitlist_priority import first_active_waitlist_entry
 
 
 logger = logging.getLogger()
@@ -27,6 +29,7 @@ logger.setLevel(logging.INFO)
 
 SLOTS_TABLE_NAME = os.environ["SLOTS_TABLE_NAME"]
 IDEMPOTENCY_TABLE_NAME = os.environ["IDEMPOTENCY_TABLE_NAME"]
+WAITLIST_TABLE_NAME = os.environ["WAITLIST_TABLE_NAME"]
 ENVIRONMENT = os.environ.get("ENVIRONMENT_NAME", "").lower()
 RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 IST_SLOT_TIME_PATTERN = re.compile(
@@ -38,6 +41,7 @@ dynamodb = boto3.resource("dynamodb")
 cloudwatch = boto3.client("cloudwatch")
 slots_table = dynamodb.Table(SLOTS_TABLE_NAME)
 idempotency_table = dynamodb.Table(IDEMPOTENCY_TABLE_NAME)
+waitlists_table = dynamodb.Table(WAITLIST_TABLE_NAME)
 
 
 class BookingError(Exception):
@@ -201,6 +205,14 @@ def validate_slot(slot):
     if booked_count >= capacity:
         publish_metric("BookingsRejectedFull")
         raise BookingError(409, "This appointment slot is fully booked.")
+    if capacity > 1 and first_active_waitlist_entry(
+        waitlists_table, slot["slot_id"]
+    ):
+        raise BookingError(
+            409,
+            "This Health Camp slot is reserved for waitlisted patients. "
+            "Join the waitlist instead.",
+        )
     reservation_cutoff = now.replace(microsecond=0)
     if now.microsecond:
         reservation_cutoff += timedelta(seconds=1)

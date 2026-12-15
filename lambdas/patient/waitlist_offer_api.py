@@ -266,6 +266,7 @@ def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):
             "patient_id": str(patient_id),
             "doctor_id": str(offer["doctor_id"]),
             "slot_id": str(offer["slot_id"]),
+            "slot_start_time": start_time,
             "status": "ACCEPTED",
         },
     )

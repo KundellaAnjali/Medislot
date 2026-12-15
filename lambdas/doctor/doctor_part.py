@@ -1237,6 +1237,7 @@ def availability_route(connection, cursor, doctor_id, method, body):
         existing_values.add(value)
         if value not in requested_patterns:
             removed_patterns.append(value)
+    added_pattern_count = len(requested_patterns - existing_values)
 
     slots_to_remove = []
     for consultation_id, day_name, start, end in removed_patterns:
@@ -1325,7 +1326,14 @@ def availability_route(connection, cursor, doctor_id, method, body):
         start_day + timedelta(days=window_days - 1),
     )
     logger.info("Availability saved for doctor %s: %s patterns", doctor_id, len(normalized))
-    return response(200, {"patterns_saved": len(normalized)})
+    return response(
+        200,
+        {
+            "patterns_saved": len(normalized),
+            "patterns_added": added_pattern_count,
+            "patterns_removed": len(removed_patterns),
+        },
+    )
 
 
 def blackouts_route(connection, cursor, doctor_id, method, tail, body, query):

@@ -86,6 +86,7 @@ Resources:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
+          WAITLIST_TABLE_NAME: !Sub "${EnvironmentName}-waitlist"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -108,6 +109,7 @@ Resources:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
           IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
+          WAITLIST_TABLE_NAME: !Sub "${EnvironmentName}-waitlist"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -182,7 +184,7 @@ Resources:
       Handler: reschedule_api.lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -201,12 +203,13 @@ Resources:
       Handler: reschedule_workflow.validate_and_claim
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
           SLOTS_TABLE_NAME: !Sub "${EnvironmentName}-slots-v2"
           IDEMPOTENCY_TABLE_NAME: !Sub "${EnvironmentName}-idempotency-keys"
+          WAITLIST_TABLE_NAME: !Sub "${EnvironmentName}-waitlist"
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub "${EnvironmentName}-LambdaSecurityGroupId"
@@ -221,7 +224,7 @@ Resources:
       Handler: reschedule_workflow.update_appointment
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -241,7 +244,7 @@ Resources:
       Handler: reschedule_workflow.release_original
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -261,7 +264,7 @@ Resources:
       Handler: reschedule_workflow.compensate
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -281,7 +284,7 @@ Resources:
       Handler: reschedule_workflow.publish_rescheduled
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -411,7 +414,7 @@ Resources:
       Handler: waitlist_api.lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -431,7 +434,7 @@ Resources:
       Handler: waitlist_offer_api.lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -453,7 +456,7 @@ Resources:
       Handler: waitlist_jobs.promotion_lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -475,7 +478,7 @@ Resources:
       Handler: waitlist_jobs.expiry_lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -497,7 +500,7 @@ Resources:
       Handler: appointment_reminder_jobs.reminder_lambda_handler
       CodeUri: ../lambdas/patient/
       Role:
-        Fn::ImportValue: !Sub "${EnvironmentName}-PatientMilestone6LambdaRoleArn"
+        Fn::ImportValue: !Sub "${EnvironmentName}-RescheduleWaitlistLambdaRoleArn"
       Environment:
         Variables:
           ENVIRONMENT_NAME: !Ref EnvironmentName
@@ -568,12 +571,13 @@ Resources:
   SlotSeatFreedPromotionRule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Promote the first patient when an appointment seat is released
+      Description: Promote the next waitlisted patient when a seat is freed or an offer is accepted
       EventPattern:
         source:
           - medislot.appointments
         detail-type:
           - SlotSeatFreed
+          - WaitlistPromotionAccepted
       State: ENABLED
       Targets:
         - Id: WaitlistPromotionTarget

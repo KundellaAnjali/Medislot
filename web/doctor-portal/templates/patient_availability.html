@@ -89,7 +89,7 @@
                   <article class="availability-slot availability-slot-card" data-slot-start="{{ slot.start_time }}" data-slot-end="{{ slot.end_time }}" data-slot-status="{{ 'unavailable' if slot.is_full or slot.available_seats <= 0 else 'available' }}">
                     <div class="availability-slot-heading">
                       <h3>{{ slot.consultation_type or 'Consultation' }}</h3>
-                      <span class="consultation-badge">{{ 'Booked' if slot.is_full or slot.available_seats <= 0 else slot.available_seats ~ ' seat' ~ ('' if slot.available_seats == 1 else 's') ~ ' available' }}</span>
+                      <span class="consultation-badge">{{ 'Waitlist priority' if slot.waitlist_priority else ('Booked' if slot.is_full or slot.available_seats <= 0 else slot.available_seats ~ ' seat' ~ ('' if slot.available_seats == 1 else 's') ~ ' available') }}</span>
                     </div>
                     <dl class="availability-slot-details">
                       <div><dt>Starts</dt><dd><time class="slot-local-time" datetime="{{ slot.start_time }}">{{ slot.start_time[11:16] }}</time></dd></div>
@@ -105,7 +105,7 @@
                         <input type="hidden" name="page" value="{{ availability_page }}">
                         <input type="hidden" name="consultation_type" value="{{ selected_consultation_type }}">
                         <input type="hidden" name="availability_status" value="{{ selected_availability_status }}">
-                        <button class="button primary" type="submit" {% if slot.is_full or slot.available_seats <= 0 %}disabled{% endif %}>{{ 'Slot unavailable' if slot.is_full or slot.available_seats <= 0 else 'Reschedule to this time' }}</button>
+                        <button class="button primary" type="submit" {% if slot.is_full or slot.available_seats <= 0 %}disabled{% endif %}>{{ 'Waitlist priority' if slot.waitlist_priority else ('Slot unavailable' if slot.is_full or slot.available_seats <= 0 else 'Reschedule to this time') }}</button>
                       </form>
                     {% else %}
                     <form method="post" action="{{ url_for('book_appointment') }}" class="appointment-booking-form">
@@ -126,7 +126,7 @@
                           </select>
                         </label>
                       {% endif %}
-                      <button class="button primary" type="submit" {% if slot.is_full or slot.available_seats <= 0 %}disabled{% endif %}>{{ 'Booked' if slot.is_full or slot.available_seats <= 0 else 'Book this appointment' }}</button>
+                      <button class="button primary" type="submit" {% if slot.is_full or slot.available_seats <= 0 %}disabled{% endif %}>{{ 'Waitlist priority' if slot.waitlist_priority else ('Booked' if slot.is_full or slot.available_seats <= 0 else 'Book this appointment') }}</button>
                     </form>
                     {% if slot.is_full or slot.available_seats <= 0 %}
                       {% if slot.patient_has_active_booking %}

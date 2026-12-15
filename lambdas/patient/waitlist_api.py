@@ -29,6 +29,7 @@ try:
         release_stale_capacity_token,
         reserve_existing_capacity,
     )
+    from .waitlist_priority import first_active_waitlist_entry
 except ImportError:
     from patient_workflow_common import (
         parse_body,
@@ -49,6 +50,7 @@ except ImportError:
         release_stale_capacity_token,
         reserve_existing_capacity,
     )
+    from waitlist_priority import first_active_waitlist_entry
 
 
 logger = logging.getLogger()
@@ -150,8 +152,13 @@ def join_waitlist(patient_id, body):
         raise WaitlistError(404, "Appointment slot was not found.")
     if int(slot.get("status", 0)) != 1:
         raise WaitlistError(409, "This appointment slot is not active.")
+    priority_entry = None
     if not is_full(slot):
-        raise WaitlistError(409, "Waitlists are available only for full slots.")
+        if int(slot.get("capacity", 0)) <= 1:
+            raise WaitlistError(409, "Waitlists are available only for full slots.")
+        priority_entry = first_active_waitlist_entry(waitlists, slot_id)
+        if not priority_entry:
+            raise WaitlistError(409, "Waitlists are available only for full slots.")
     if parsed_start <= now + timedelta(minutes=MINIMUM_WAITLIST_NOTICE_MINUTES):
         raise WaitlistError(
             409,
@@ -204,49 +211,84 @@ def join_waitlist(patient_id, body):
             patient_id, slot_id, waitlist_id, available_index
         )
         try:
-            client.transact_write_items(
-                TransactItems=[
-                    {
-                        "Put": {
-                            "TableName": WAITLIST_TABLE,
-                            "Item": {
-                                name: av(value)
-                                for name, value in waitlist_item.items()
-                            },
-                            "ConditionExpression": "attribute_not_exists(slot_id)",
-                        }
-                    },
-                    {
-                        "Put": {
-                            "TableName": WAITLIST_TABLE,
-                            "Item": {
-                                name: av(value)
-                                for name, value in capacity_token.items()
-                            },
-                            "ConditionExpression": "attribute_not_exists(slot_id)",
-                        }
-                    },
+            transaction = [
+                {
+                    "Put": {
+                        "TableName": WAITLIST_TABLE,
+                        "Item": {
+                            name: av(value)
+                            for name, value in waitlist_item.items()
+                        },
+                        "ConditionExpression": "attribute_not_exists(slot_id)",
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": WAITLIST_TABLE,
+                        "Item": {
+                            name: av(value)
+                            for name, value in capacity_token.items()
+                        },
+                        "ConditionExpression": "attribute_not_exists(slot_id)",
+                    }
+                },
+            ]
+            if priority_entry and int(priority_entry["patient_id"]) != patient_id:
+                transaction.append(
                     {
                         "ConditionCheck": {
-                            "TableName": SLOTS_TABLE,
+                            "TableName": WAITLIST_TABLE,
                             "Key": {
-                                "doctor_id": {"N": str(doctor_id)},
-                                "slot_start_time": {"S": start_time},
+                                "slot_id": {
+                                    "N": str(int(priority_entry["slot_id"]))
+                                },
+                                "patient_id": {
+                                    "N": str(int(priority_entry["patient_id"]))
+                                },
                             },
                             "ConditionExpression": (
-                                "#status = :active AND booked_count >= #capacity"
+                                "waitlist_id = :waitlist_id AND "
+                                "(#status = :waiting OR #status = :offered)"
                             ),
-                            "ExpressionAttributeNames": {
-                                "#status": "status",
-                                "#capacity": "capacity",
-                            },
+                            "ExpressionAttributeNames": {"#status": "status"},
                             "ExpressionAttributeValues": {
-                                ":active": {"N": "1"},
+                                ":waitlist_id": {
+                                    "S": str(priority_entry["waitlist_id"])
+                                },
+                                ":waiting": {"S": "WAITING"},
+                                ":offered": {"S": "OFFERED"},
                             },
                         }
-                    },
-                ]
+                    }
+                )
+            transaction.append(
+                {
+                    "ConditionCheck": {
+                        "TableName": SLOTS_TABLE,
+                        "Key": {
+                            "doctor_id": {"N": str(doctor_id)},
+                            "slot_start_time": {"S": start_time},
+                        },
+                        "ConditionExpression": (
+                            "#status = :active AND "
+                            "(booked_count >= #capacity OR "
+                            "(#capacity > :one AND booked_count = :booked_count))"
+                        ),
+                        "ExpressionAttributeNames": {
+                            "#status": "status",
+                            "#capacity": "capacity",
+                        },
+                        "ExpressionAttributeValues": {
+                            ":active": {"N": "1"},
+                            ":one": {"N": "1"},
+                            ":booked_count": {
+                                "N": str(int(slot.get("booked_count", 0)))
+                            },
+                        },
+                    }
+                }
             )
+            client.transact_write_items(TransactItems=transaction)
             break
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") != (

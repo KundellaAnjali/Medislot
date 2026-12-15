@@ -12,7 +12,11 @@ logger.setLevel(logging.INFO)
 
 def promotion_lambda_handler(event, context):
     detail = event.get("detail", event)
-    if detail.get("status") != "SEAT_FREED":
+    if event.get("detail-type") == "WaitlistPromotionAccepted":
+        if detail.get("status") != "ACCEPTED":
+            logger.info("Ignoring invalid waitlist acceptance event")
+            return {"success": True, "promoted": False}
+    elif detail.get("status") != "SEAT_FREED":
         logger.info("Ignoring non-seat-freed event: detail_type=%s", event.get("detail-type"))
         return {"success": True, "promoted": False}
     try:

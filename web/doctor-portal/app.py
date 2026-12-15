@@ -1021,6 +1021,10 @@ def patient_doctor_availability(doctor_id):
                 slot
                 for slot in payload["slots"]
                 if parse_slot_start_time(slot.get("start_time")) > now
+                and not (
+                    reschedule_appointment_id
+                    and slot.get("patient_has_active_booking")
+                )
             ]
         except (AttributeError, ValueError) as error:
             raise ApiError(
@@ -1883,8 +1887,28 @@ def save_availability():
                     "end_time": end,
                 }
             )
-    api_request("PUT", "/doctors/me/availability", json_body={"patterns": patterns})
-    flash("Weekly availability saved.", "success")
+    result = api_request(
+        "PUT", "/doctors/me/availability", json_body={"patterns": patterns}
+    )
+    added_count = int(result.get("patterns_added", 0))
+    removed_count = int(result.get("patterns_removed", 0))
+    if removed_count and not added_count:
+        message = (
+            "Availability pattern deleted."
+            if removed_count == 1
+            else "Availability patterns deleted."
+        )
+    elif added_count and removed_count:
+        message = "Weekly availability updated."
+    elif added_count:
+        message = (
+            "Availability pattern added."
+            if added_count == 1
+            else "Availability patterns added."
+        )
+    else:
+        message = "Weekly availability saved."
+    flash(message, "success")
     return redirect(
         url_for("doctor_dashboard", view="availability-view")
     )
