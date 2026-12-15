@@ -35,6 +35,8 @@ Resources:
               - states:CreateStateMachine
               - states:DeleteStateMachine
               - states:DescribeStateMachine
+              - states:TagResource
+              - states:UntagResource
               - states:UpdateStateMachine
             Resource: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${EnvironmentName}-appointment-reschedule"
           - Effect: Allow
