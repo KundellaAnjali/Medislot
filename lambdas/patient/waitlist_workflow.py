@@ -396,6 +396,18 @@ def publish_unconfirmed_offer(lock):
 
 
 def expire_offer(offer):
+    return close_offer(offer, "EXPIRED")
+
+
+def decline_offer(offer, patient_id):
+    if int(offer.get("patient_id", -1)) != int(patient_id):
+        return False
+    return close_offer(offer, "DECLINED", expected_patient_id=patient_id)
+
+
+def close_offer(offer, final_status, *, expected_patient_id=None):
+    if final_status not in {"EXPIRED", "DECLINED"}:
+        raise ValueError("Unsupported waitlist offer final status.")
     offer_id = int(offer["offer_id"])
     patient_id = int(offer["patient_id"])
     slot_id = int(offer["slot_id"])
@@ -441,19 +453,25 @@ def expire_offer(offer):
             "expires_at": expires_at,
         }
     active_lock_key = active_offer_lock_key(doctor_id, start_time)
+    offer_condition = "#status = :active AND expires_at <= :now"
+    offer_values = {
+        ":final_status": {"S": final_status},
+        ":active": {"S": "ACTIVE"},
+        ":now": {"N": str(int(utc_now().timestamp()))},
+    }
+    if final_status == "DECLINED":
+        offer_condition = "#status = :active AND expires_at > :now"
+        offer_values[":declined_by"] = {"N": str(int(expected_patient_id))}
+        offer_condition += " AND patient_id = :declined_by"
     transact_items = [
         {
             "Update": {
                 "TableName": OFFERS_TABLE,
                 "Key": {"offer_id": {"N": str(offer_id)}},
-                "UpdateExpression": "SET #status = :expired",
-                "ConditionExpression": "#status = :active AND expires_at <= :now",
+                "UpdateExpression": "SET #status = :final_status",
+                "ConditionExpression": offer_condition,
                 "ExpressionAttributeNames": {"#status": "status"},
-                "ExpressionAttributeValues": {
-                        ":expired": {"S": "EXPIRED"},
-                        ":active": {"S": "ACTIVE"},
-                        ":now": {"N": str(int(utc_now().timestamp()))},
-                },
+                "ExpressionAttributeValues": offer_values,
             }
         },
         {
@@ -580,21 +598,24 @@ def expire_offer(offer):
             latest = offers.get_item(
                 Key={"offer_id": offer_id}, ConsistentRead=True
             ).get("Item")
-            return bool(latest and latest.get("status") == "EXPIRED")
+            return bool(latest and latest.get("status") == final_status)
         raise
-    publish_metric("OffersExpired")
-    publish_event(
-        "OfferExpired",
-        {
-            "notification_id": f"waitlist-offer-expired-{offer_id}",
-            "offer_id": str(offer_id),
-            "patient_id": str(patient_id),
-            "doctor_id": str(doctor_id),
-            "slot_id": str(slot_id),
-            "slot_start_time": start_time,
-            "status": "EXPIRED",
-        },
-    )
+    if final_status == "EXPIRED":
+        publish_metric("OffersExpired")
+        publish_event(
+            "OfferExpired",
+            {
+                "notification_id": f"waitlist-offer-expired-{offer_id}",
+                "offer_id": str(offer_id),
+                "patient_id": str(patient_id),
+                "doctor_id": str(doctor_id),
+                "slot_id": str(slot_id),
+                "slot_start_time": start_time,
+                "status": "EXPIRED",
+            },
+        )
+    else:
+        publish_metric("OffersDeclined")
     if next_offer:
         publish_metric("WaitlistPromotions")
         publish_unconfirmed_offer(

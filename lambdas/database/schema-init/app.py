@@ -561,16 +561,34 @@ def lambda_handler(event, context):
                 )
 
             cursor.execute("SHOW COLUMNS FROM consultation_types")
-            consultation_columns = {
-                column[0] for column in cursor.fetchall()
+            consultation_column_info = {
+                column[0]: column for column in cursor.fetchall()
             }
+            consultation_columns = set(consultation_column_info)
+            cursor.execute("SHOW COLUMNS FROM doctor_consulting_types")
+            consulting_column_info = {
+                column[0]: column for column in cursor.fetchall()
+            }
+            if "capacity" not in consulting_column_info:
+                cursor.execute(
+                    "ALTER TABLE doctor_consulting_types "
+                    "ADD COLUMN capacity INT NULL"
+                )
+                executed_statements += 1
+                consulting_column_info["capacity"] = ("capacity", "int", "YES")
+
             if "doctor_id" in consultation_columns and "fee" in consultation_columns:
+                if "capacity" not in consultation_columns:
+                    raise RuntimeError(
+                        "Cannot migrate consultation capacity: "
+                        "consultation_types.capacity is missing."
+                    )
                 if "is_active" in consultation_columns:
                     cursor.execute(
                         """
                         INSERT IGNORE INTO doctor_consulting_types
-                            (consultation_type_id, doctor_id, fee, is_active)
-                        SELECT consultation_type_id, doctor_id, fee, is_active
+                            (consultation_type_id, doctor_id, capacity, fee, is_active)
+                        SELECT consultation_type_id, doctor_id, capacity, fee, is_active
                         FROM consultation_types
                         """
                     )
@@ -578,11 +596,37 @@ def lambda_handler(event, context):
                     cursor.execute(
                         """
                         INSERT IGNORE INTO doctor_consulting_types
-                            (consultation_type_id, doctor_id, fee)
-                        SELECT consultation_type_id, doctor_id, fee
+                            (consultation_type_id, doctor_id, capacity, fee)
+                        SELECT consultation_type_id, doctor_id, capacity, fee
                         FROM consultation_types
                         """
                     )
+
+            if "capacity" in consultation_columns:
+                cursor.execute(
+                    """
+                    UPDATE doctor_consulting_types dct
+                    JOIN consultation_types ct
+                      ON ct.consultation_type_id = dct.consultation_type_id
+                    SET dct.capacity = ct.capacity
+                    WHERE dct.capacity IS NULL
+                    """
+                )
+            cursor.execute(
+                "SELECT COUNT(*) FROM doctor_consulting_types "
+                "WHERE capacity IS NULL"
+            )
+            if cursor.fetchone()[0]:
+                raise RuntimeError(
+                    "Cannot migrate consultation capacity: "
+                    "some doctor consulting types have no capacity."
+                )
+            if consulting_column_info["capacity"][2].upper() == "YES":
+                cursor.execute(
+                    "ALTER TABLE doctor_consulting_types "
+                    "MODIFY capacity INT NOT NULL"
+                )
+                executed_statements += 1
 
             cursor.execute("SHOW COLUMNS FROM availability_patterns")
             availability_columns = {
@@ -678,6 +722,11 @@ def lambda_handler(event, context):
                 cursor.execute("ALTER TABLE consultation_types DROP COLUMN fee")
             if "is_active" in consultation_columns:
                 cursor.execute("ALTER TABLE consultation_types DROP COLUMN is_active")
+            if "capacity" in consultation_columns:
+                cursor.execute(
+                    "ALTER TABLE consultation_types DROP COLUMN capacity"
+                )
+                executed_statements += 1
 
             if migrate_simulated_payments(cursor):
                 executed_statements += 1

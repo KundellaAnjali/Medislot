@@ -958,14 +958,14 @@ def confirm_photo_upload(connection, cursor, doctor_id, body):
     return response(200, {"message": "Profile photo saved", "is_verified": verified})
 
 
-def get_or_create_consultation_type(cursor, name, duration, capacity):
+def get_or_create_consultation_type(cursor, name, duration):
     cursor.execute(
         """
         SELECT consultation_type_id FROM consultation_types
-        WHERE consultation_name = %s AND duration_minutes = %s AND capacity = %s
+        WHERE consultation_name = %s AND duration_minutes = %s
         ORDER BY consultation_type_id LIMIT 1
         """,
-        (name, duration, capacity),
+        (name, duration),
     )
     row = cursor.fetchone()
     if row:
@@ -973,10 +973,10 @@ def get_or_create_consultation_type(cursor, name, duration, capacity):
     cursor.execute(
         """
         INSERT INTO consultation_types
-            (consultation_name, duration_minutes, capacity)
-        VALUES (%s, %s, %s)
+            (consultation_name, duration_minutes)
+        VALUES (%s, %s)
         """,
-        (name, duration, capacity),
+        (name, duration),
     )
     return cursor.lastrowid
 
@@ -986,7 +986,7 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
         cursor.execute(
             """
             SELECT ct.consultation_type_id, ct.consultation_name,
-                   ct.duration_minutes, ct.capacity, dct.fee, dct.is_active
+                   ct.duration_minutes, dct.capacity, dct.fee, dct.is_active
             FROM doctor_consulting_types dct
             JOIN consultation_types ct
               ON ct.consultation_type_id = dct.consultation_type_id
@@ -1000,16 +1000,36 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
     if not tail and method == "POST":
         name, duration, capacity, fee = validate_consultation(body)
         consultation_id = get_or_create_consultation_type(
-            cursor, name, duration, capacity
+            cursor, name, duration
         )
         cursor.execute(
             """
-            INSERT INTO doctor_consulting_types
-                (consultation_type_id, doctor_id, fee, is_active)
-            VALUES (%s, %s, %s, TRUE)
-            ON DUPLICATE KEY UPDATE fee = VALUES(fee), is_active = TRUE
+            SELECT capacity FROM doctor_consulting_types
+            WHERE consultation_type_id = %s AND doctor_id = %s
             """,
-            (consultation_id, doctor_id, fee),
+            (consultation_id, doctor_id),
+        )
+        existing = cursor.fetchone()
+        if (
+            existing
+            and int(existing["capacity"]) != capacity
+            and consultation_type_has_slots(doctor_id, consultation_id)
+        ):
+            raise ConflictError(
+                "This consultation type's capacity can't be changed "
+                "after slots are generated."
+            )
+        cursor.execute(
+            """
+            INSERT INTO doctor_consulting_types
+                (consultation_type_id, doctor_id, capacity, fee, is_active)
+            VALUES (%s, %s, %s, %s, TRUE)
+            ON DUPLICATE KEY UPDATE
+                capacity = VALUES(capacity),
+                fee = VALUES(fee),
+                is_active = TRUE
+            """,
+            (consultation_id, doctor_id, capacity, fee),
         )
         connection.commit()
         return response(201, {"consultation_type_id": consultation_id})
@@ -1018,7 +1038,8 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
         consultation_id = int(tail[0])
         cursor.execute(
             """
-                        SELECT ct.consultation_name, ct.duration_minutes, ct.capacity,
+                        SELECT ct.consultation_name, ct.duration_minutes,
+                                     dct.capacity,
                                      dct.fee, dct.is_active
                         FROM doctor_consulting_types dct
                         JOIN consultation_types ct
@@ -1047,16 +1068,37 @@ def consultation_types_route(connection, cursor, doctor_id, method, tail, body):
                     "This consultation type can't be changed after slots are generated."
                 )
             target_id = get_or_create_consultation_type(
-                cursor, name, duration, capacity
+                cursor, name, duration
             )
+            if target_id != consultation_id:
+                cursor.execute(
+                    """
+                    SELECT capacity FROM doctor_consulting_types
+                    WHERE consultation_type_id = %s AND doctor_id = %s
+                    """,
+                    (target_id, doctor_id),
+                )
+                target = cursor.fetchone()
+                if (
+                    target
+                    and int(target["capacity"]) != capacity
+                    and consultation_type_has_slots(doctor_id, target_id)
+                ):
+                    raise ConflictError(
+                        "This consultation type's capacity can't be changed "
+                        "after slots are generated."
+                    )
             cursor.execute(
                 """
                 INSERT INTO doctor_consulting_types
-                    (consultation_type_id, doctor_id, fee, is_active)
-                VALUES (%s, %s, %s, TRUE)
-                ON DUPLICATE KEY UPDATE fee = VALUES(fee), is_active = TRUE
+                    (consultation_type_id, doctor_id, capacity, fee, is_active)
+                VALUES (%s, %s, %s, %s, TRUE)
+                ON DUPLICATE KEY UPDATE
+                    capacity = VALUES(capacity),
+                    fee = VALUES(fee),
+                    is_active = TRUE
                 """,
-                (target_id, doctor_id, fee),
+                (target_id, doctor_id, capacity, fee),
             )
             if target_id != consultation_id:
                 cursor.execute(

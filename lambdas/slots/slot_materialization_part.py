@@ -282,7 +282,7 @@ def materialize_handler(event, context):
             cursor.execute(
                 """
                 SELECT d.doctor_id, ct.consultation_type_id,
-                       ct.duration_minutes, ct.capacity,
+                       ct.duration_minutes, dct.capacity,
                        ap.day_of_week, ap.start_time, ap.end_time
                 FROM doctors d
                 JOIN doctor_consulting_types dct

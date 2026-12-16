@@ -1456,6 +1456,27 @@ def accept_patient_waitlist_offer(offer_id):
     return redirect(url_for("patient_dashboard", view="patient-waitlists-view"))
 
 
+@app.post("/patient/waitlist-offers/<int:offer_id>/decline")
+@patient_required
+def decline_patient_waitlist_offer(offer_id):
+    try:
+        result = api_request(
+            "POST",
+            f"/waitlist-offers/{offer_id}/decline",
+            json_body={},
+        )
+    except ApiError as error:
+        return patient_api_error(error, view="patient-waitlists-view")
+    if not isinstance(result, dict) or result.get("status") != "DECLINED":
+        raise ApiError("Waitlist offer API returned an invalid response.")
+    flash(
+        "Offer declined. You have been removed from this waitlist; "
+        "the seat will be offered to the next patient if one is waiting.",
+        "success",
+    )
+    return redirect(url_for("patient_dashboard", view="patient-waitlists-view"))
+
+
 @app.post("/patient/appointments/<int:appointment_id>/cancel")
 @patient_required
 def cancel_patient_appointment(appointment_id):

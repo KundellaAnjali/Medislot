@@ -873,6 +873,14 @@ Resources:
       ParentId: !Ref WaitlistOfferIdResource
       PathPart: accept
 
+  WaitlistOfferDeclineResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId:
+        Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
+      ParentId: !Ref WaitlistOfferIdResource
+      PathPart: decline
+
   PatientRefundsResource:
     Type: AWS::ApiGateway::Resource
     Properties:
@@ -1152,6 +1160,20 @@ Resources:
       RestApiId:
         Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
       ResourceId: !Ref WaitlistOfferAcceptResource
+      HttpMethod: POST
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref PatientApiAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WaitlistOfferApiFunction.Arn}/invocations"
+
+  WaitlistOfferDeclineMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId:
+        Fn::ImportValue: !Sub "${EnvironmentName}-MedislotApiId"
+      ResourceId: !Ref WaitlistOfferDeclineResource
       HttpMethod: POST
       AuthorizationType: CUSTOM
       AuthorizerId: !Ref PatientApiAuthorizer

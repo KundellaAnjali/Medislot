@@ -72,7 +72,7 @@ def get_consultation_details(cursor, doctor_id):
         SELECT
             ct.consultation_name AS consultation_type,
             ct.duration_minutes AS duration,
-            ct.capacity,
+            dct.capacity,
             dct.fee
         FROM doctor_consulting_types dct
         JOIN consultation_types ct

@@ -187,6 +187,9 @@
                   <form method="post" action="{{ url_for('accept_patient_waitlist_offer', offer_id=offer.offer_id) }}">
                     <button class="button primary" type="submit">Accept offer</button>
                   </form>
+                  <form method="post" action="{{ url_for('decline_patient_waitlist_offer', offer_id=offer.offer_id) }}">
+                    <button class="button secondary" type="submit">Decline offer</button>
+                  </form>
                 </article>
               {% endfor %}
             </div>

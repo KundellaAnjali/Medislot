@@ -25,7 +25,11 @@ try:
         slot_key,
         utc_now,
     )
-    from .waitlist_workflow import expire_offer
+    from .waitlist_workflow import (
+        decline_offer,
+        expire_offer,
+        republish_active_offer,
+    )
     from .waitlist_capacity import capacity_token_delete_action
 except ImportError:
     from appointment_repository import get_connection
@@ -42,8 +46,12 @@ except ImportError:
         slot_key,
         utc_now,
     )
-    from waitlist_workflow import expire_offer
     from waitlist_capacity import capacity_token_delete_action
+    from waitlist_workflow import (
+        decline_offer,
+        expire_offer,
+        republish_active_offer,
+    )
 
 
 logger = logging.getLogger()
@@ -118,6 +126,13 @@ def lambda_handler(event, context):
             if not re.fullmatch(r"[1-9][0-9]{0,18}", str(path_id)):
                 return response(400, {"message": "Invalid offer_id."})
             parse_body(event)
+            resource = event.get("resource", "")
+            path = event.get("path", "").rstrip("/")
+            if resource.endswith("/decline") or path.endswith("/decline"):
+                return response(
+                    200,
+                    decline_patient_offer(patient_id, int(path_id)),
+                )
             return response(200, accept_offer(patient_id, int(path_id)))
         return response(405, {"message": "Method not allowed."})
     except ValueError as error:
@@ -127,6 +142,32 @@ def lambda_handler(event, context):
     except Exception:
         logger.exception("Milestone 6 waitlist offer request failed")
         return response(500, {"message": "Could not process waitlist offer."})
+
+
+def decline_patient_offer(patient_id, offer_id, *, now=None):
+    now = now or india_now()
+    offer = offers.get_item(
+        Key={"offer_id": offer_id}, ConsistentRead=True
+    ).get("Item")
+    if not offer or int(offer.get("patient_id", -1)) != int(patient_id):
+        raise OfferError(404, "Waitlist offer was not found.")
+    if offer.get("status") == "DECLINED":
+        republish_active_offer(int(offer["slot_id"]))
+        return {"success": True, "offer_id": offer_id, "status": "DECLINED"}
+    if offer.get("status") != "ACTIVE":
+        raise OfferError(409, "Waitlist offer is no longer active.")
+    if int(offer.get("expires_at", 0)) <= int(now.timestamp()):
+        expire_offer(offer)
+        raise OfferError(409, "Waitlist offer has expired.")
+
+    if not decline_offer(offer, patient_id):
+        latest = offers.get_item(
+            Key={"offer_id": offer_id}, ConsistentRead=True
+        ).get("Item")
+        if latest and latest.get("status") == "DECLINED":
+            return {"success": True, "offer_id": offer_id, "status": "DECLINED"}
+        raise OfferError(409, "The offer changed while it was being declined.")
+    return {"success": True, "offer_id": offer_id, "status": "DECLINED"}
 
 
 def accept_offer(patient_id, offer_id, *, connection_factory=None, now=None):

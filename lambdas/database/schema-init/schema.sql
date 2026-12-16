@@ -158,8 +158,6 @@ CREATE TABLE IF NOT EXISTS consultation_types (
 
     duration_minutes INT NOT NULL,
 
-    capacity INT NOT NULL,
-
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -171,6 +169,8 @@ CREATE TABLE IF NOT EXISTS doctor_consulting_types (
     consultation_type_id INT NOT NULL,
 
     doctor_id INT NOT NULL,
+
+    capacity INT NOT NULL,
 
     fee DECIMAL(10,2) NOT NULL,
 
