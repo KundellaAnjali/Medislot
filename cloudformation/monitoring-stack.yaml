@@ -131,8 +131,8 @@ Resources:
                 "title": "All Lambda functions: invocations and errors",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
-                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Invocations\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "invocations", "label": "Invocations"}],
-                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Errors\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "errors", "label": "Errors"}]
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Invocations\" FunctionName=${EnvironmentName}', 'Sum', 300)", "id": "invocations", "label": "Invocations"}],
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Errors\" FunctionName=${EnvironmentName}', 'Sum', 300)", "id": "errors", "label": "Errors"}]
                 ]
               }
             },
@@ -143,8 +143,8 @@ Resources:
                 "title": "All Lambda functions: duration (p50 / p99)",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300,
                 "metrics": [
-                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=\"${EnvironmentName}-*\"', 'p50', 300)", "id": "duration50", "label": "p50"}],
-                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=\"${EnvironmentName}-*\"', 'p99', 300)", "id": "duration99", "label": "p99"}]
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=${EnvironmentName}', 'p50', 300)", "id": "duration50", "label": "p50"}],
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Duration\" FunctionName=${EnvironmentName}', 'p99', 300)", "id": "duration99", "label": "p99"}]
                 ]
               }
             },
@@ -155,7 +155,7 @@ Resources:
                 "title": "All Lambda functions: throttles",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
-                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Throttles\" FunctionName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "throttles", "label": "Throttles"}]
+                  [{"expression": "SEARCH('{AWS/Lambda,FunctionName} MetricName=\"Throttles\" FunctionName=${EnvironmentName}', 'Sum', 300)", "id": "throttles", "label": "Throttles"}]
                 ]
               }
             },
@@ -166,8 +166,8 @@ Resources:
                 "title": "DynamoDB consumed capacity",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
-                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedReadCapacityUnits\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "readcapacity", "label": "Read capacity"}],
-                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedWriteCapacityUnits\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "writecapacity", "label": "Write capacity"}]
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedReadCapacityUnits\" TableName=${EnvironmentName}', 'Sum', 300)", "id": "readcapacity", "label": "Read capacity"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConsumedWriteCapacityUnits\" TableName=${EnvironmentName}', 'Sum', 300)", "id": "writecapacity", "label": "Write capacity"}]
                 ]
               }
             },
@@ -178,9 +178,9 @@ Resources:
                 "title": "DynamoDB throttles and conditional check failures",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
-                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ReadThrottleEvents\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "readthrottles", "label": "Read throttles"}],
-                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"WriteThrottleEvents\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "writethrottles", "label": "Write throttles"}],
-                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConditionalCheckFailedRequests\" TableName=\"${EnvironmentName}-*\"', 'Sum', 300)", "id": "conditionalfailures", "label": "Conditional failures"}]
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ReadThrottleEvents\" TableName=${EnvironmentName}', 'Sum', 300)", "id": "readthrottles", "label": "Read throttles"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"WriteThrottleEvents\" TableName=${EnvironmentName}', 'Sum', 300)", "id": "writethrottles", "label": "Write throttles"}],
+                  [{"expression": "SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ConditionalCheckFailedRequests\" TableName=${EnvironmentName}', 'Sum', 300)", "id": "conditionalfailures", "label": "Conditional failures"}]
                 ]
               }
             },
@@ -256,12 +256,16 @@ Resources:
               "type": "metric",
               "x": 0, "y": 30, "width": 8, "height": 6,
               "properties": {
-                "title": "Authentication outcomes",
+                "title": "Authentication and account outcomes",
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
                   ["medislot", "LoginSuccess", {"label": "Login successes"}],
                   [".", "LoginFailure", {"label": "Login failures"}],
-                  [".", "TokenValidationRejections", {"label": "Token validation rejections"}]
+                  [".", "TokenValidationRejections", {"label": "Token validation rejections"}],
+                  [".", "RegistrationSuccess", {"label": "Registration successes"}],
+                  [".", "RegistrationFailure", {"label": "Registration failures"}],
+                  [".", "RefreshSuccess", {"label": "Token refresh successes"}],
+                  [".", "RefreshFailure", {"label": "Token refresh failures"}]
                 ]
               }
             },
@@ -300,7 +304,8 @@ Resources:
                 "view": "timeSeries", "region": "${AWS::Region}", "period": 300, "stat": "Sum",
                 "metrics": [
                   ["medislot", "WaitlistPromotions", {"label": "Waitlist promotions"}],
-                  [".", "OffersExpired", {"label": "Offers expired"}]
+                  [".", "OffersExpired", {"label": "Offers expired"}],
+                  [".", "OffersDeclined", {"label": "Offers declined"}]
                 ]
               }
             },
@@ -560,39 +565,6 @@ Resources:
               Label: Lambda error rate
               Expression: IF(invocations>0,errors/invocations,0)
               ReturnData: true
-
-  ConditionalCheckFailureRateAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub "${EnvironmentName}-medislot-conditional-check-failure-rate"
-      AlarmDescription: Booking conditional-check failure rate exceeds 5 percent
-      ComparisonOperator: GreaterThanThreshold
-      Threshold: 5
-      EvaluationPeriods: 1
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlarmTopic
-      Metrics:
-        - Id: failures
-          ReturnData: false
-          MetricStat:
-            Metric:
-              Namespace: medislot
-              MetricName: ConditionalCheckFailures
-            Period: 300
-            Stat: Sum
-        - Id: requests
-          ReturnData: false
-          MetricStat:
-            Metric:
-              Namespace: medislot
-              MetricName: ConditionalCheckRequests
-            Period: 300
-            Stat: Sum
-        - Id: failurepercent
-          Label: Conditional check failure rate percent
-          Expression: IF(requests>0,100*failures/requests,0)
-          ReturnData: true
 
   NotificationFailureAlarm:
     Type: AWS::CloudWatch::Alarm
